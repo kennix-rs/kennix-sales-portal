@@ -99,4 +99,21 @@ describe('Sales portal', () => {
     expect(within(outcome).getByRole('option', { name: 'SV Scheduled' })).toBeInTheDocument()
     expect(within(outcome).getByRole('option', { name: 'Payment Done' })).toBeInTheDocument()
   })
+
+  it('says when a visit was marked done from a call, without location check-ins', async () => {
+    localStorage.clear()
+    const { LocalSalesService } = await import('../services/salesService')
+    const service = new LocalSalesService()
+    const tanvi = previewUsers.find(user => user.id === 's-tanvi')!
+    const state = await service.getState()
+    const lead = state.leads.find(item => item.journeyId === 'KX-2026-000226')!
+    // Prerna Dutta: book a re-scheduled meeting, then mark it done from a call.
+    await service.scheduleVisit(lead.journeyId, 'Follow-up Meeting', new Date('2026-11-20T06:00:00Z').toISOString(), 'South City, Ludhiana', tanvi)
+    await service.logCall(lead.journeyId, { outcome: 'Meeting Done', notes: 'Met again at our office' }, tanvi)
+    const saved = localStorage.getItem('kennix.sales.state.v3')!
+    localStorage.setItem('kennix.sales.auth.v1', JSON.stringify(tanvi))
+    render(<MemoryRouter initialEntries={['/leads/KX-2026-000226']}><AuthProvider><ToastProvider><DataProvider><App/></DataProvider></ToastProvider></AuthProvider></MemoryRouter>)
+    expect(localStorage.getItem('kennix.sales.state.v3')).toBe(saved)
+    expect(await screen.findByText(/Marked done from a call, without the location check-in/)).toBeInTheDocument()
+  })
 })

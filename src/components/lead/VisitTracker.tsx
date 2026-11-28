@@ -51,17 +51,20 @@ export function VisitTracker({ lead, visit, readOnly }: { lead: SalesLead; visit
         {!visit.started && <Button size="sm" variant="ghost" onClick={() => setCancelOpen(true)}><XCircle size={14}/> Cancel</Button>}
       </div>}
     </div>
-    <div className="grid gap-2 p-4 sm:grid-cols-3">
-      <Stamp label={site ? 'Started for the site' : 'Started for the meeting'} stamp={visit.started}/>
-      <Stamp label={labels.arrive} stamp={visit.arrived}/>
-      <Stamp label={labels.complete} stamp={visit.completed}/>
-    </div>
+    {visit.status === 'Completed' && !visit.completed
+      // Marked done from the call log (e.g. the customer came to the office): there are no location stamps.
+      ? <p className="m-4 flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-[11px] leading-5 text-slate-600"><CheckCircle2 size={15} className="mt-0.5 shrink-0 text-teal-600"/>Marked done from a call, without the location check-in, so there is no travel claim for it.</p>
+      : <div className="grid gap-2 p-4 sm:grid-cols-3">
+        <Stamp label={site ? 'Started for the site' : 'Started for the meeting'} stamp={visit.started}/>
+        <Stamp label={labels.arrive} stamp={visit.arrived}/>
+        <Stamp label={labels.complete} stamp={visit.completed}/>
+      </div>}
     {!isMine && visit.status === 'Scheduled' && !readOnly && <p className="px-4 pb-3 text-[11px] text-slate-500">Only {owner} can check in to this visit.</p>}
     {claim && <div className="mx-4 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
       <span className="text-slate-600">Travel allowance: {claim.oneWayKm} km one way → {claim.claimKm} km{ALLOWANCE_POLICY.returnTrip ? ' (return)' : ''} × ₹{ALLOWANCE_POLICY.ratePerKm}</span>
       <span className="flex items-center gap-2"><strong className="text-slate-900">{formatINR(claim.amount)}</strong><Badge tone={claim.status === 'Approved' ? 'green' : claim.status === 'Rejected' ? 'red' : 'amber'}>{claim.status}</Badge></span>
     </div>}
-    <Modal open={cancelOpen} onOpenChange={setCancelOpen} title={`Cancel ${visit.kind.toLowerCase()}`} description="To move it to another time, log a call with the outcome “Rescheduled” instead."
+    <Modal open={cancelOpen} onOpenChange={setCancelOpen} title={`Cancel ${visit.kind.toLowerCase()}`} description={`To move it to another time, log a call with the outcome “${site ? 'SV Scheduled' : 'Meeting Scheduled'}” and the new date instead.`}
       footer={<><Button variant="secondary" onClick={() => setCancelOpen(false)}>Keep it</Button><Button variant="danger" onClick={async () => { if (await run(() => salesService.cancelVisit(lead.journeyId, visit.id, reason, user), 'Visit cancelled')) { setCancelOpen(false); setReason('') } }}>Cancel visit</Button></>}>
       <Field label="Reason" required><textarea value={reason} onChange={event => setReason(event.target.value)} placeholder="Why is the visit cancelled?"/></Field>
     </Modal>
