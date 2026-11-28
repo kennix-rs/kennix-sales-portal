@@ -77,4 +77,26 @@ describe('Sales portal', () => {
     renderAt('/team', 's-tanvi')
     expect(await screen.findByText('This area is restricted')).toBeInTheDocument()
   })
+
+  it('shows a done meeting as a frozen summary with an Edit option', async () => {
+    // Prerna Dutta: meeting done.
+    renderAt('/leads/KX-2026-000226', 's-tanvi')
+    expect(await screen.findByText('Meeting summary')).toBeInTheDocument()
+    expect(screen.queryByText('Meeting details')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByText('Meeting details')).toBeInTheDocument()
+    expect(screen.getByLabelText('Plot size unit')).toBeInTheDocument()
+    expect(screen.getByText('Dimensions (measured in ft)')).toBeInTheDocument()
+  })
+
+  it('offers SV Schedule or Meeting Re-schedule after the meeting, and a call-log dropdown', async () => {
+    renderAt('/leads/KX-2026-000226', 's-tanvi')
+    expect(await screen.findByRole('radiogroup', { name: 'Next step' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'SV Schedule' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Meeting Re-schedule' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Log call/ }))
+    const outcome = await screen.findByRole('combobox', { name: /Outcome/ })
+    expect(within(outcome).getByRole('option', { name: 'SV Scheduled' })).toBeInTheDocument()
+    expect(within(outcome).getByRole('option', { name: 'Payment Done' })).toBeInTheDocument()
+  })
 })

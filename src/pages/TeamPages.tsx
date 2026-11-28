@@ -14,10 +14,10 @@ export function TeamPage() {
   return <>
     <PageHeader eyebrow="Management" title="Team" description="Workload, pipeline and travel claims per person."/>
     <Card><div className="table-wrap"><table className="data-table">
-      <thead><tr><th>Person</th><th>Live journeys</th><th>New to reconfirm</th><th>Overdue tasks</th><th>Interested / negotiating</th><th>Closed</th><th>Claims pending</th></tr></thead>
+      <thead><tr><th>Person</th><th>Live journeys</th><th>New to reconfirm</th><th>Overdue tasks</th><th>Interested / negotiating</th><th>Closed / paid</th><th>Claims pending</th></tr></thead>
       <tbody>{team.map(member => {
         const leads = state.leads.filter(lead => lead.ownerId === member.id)
-        const live = leads.filter(lead => lead.stage !== 'Closed' && lead.stage !== 'Dead')
+        const live = leads.filter(lead => !['Payment Received', 'Dead', 'Sales Rejected'].includes(lead.stage))
         const pending = state.claims.filter(claim => claim.ownerId === member.id && claim.status === 'Pending Approval')
         return <tr key={member.id}>
           <td><div className="person"><Avatar name={member.name} size="sm"/><div><strong>{member.name}</strong><span>{roleLabel(member.role)}</span></div></div></td>
@@ -25,7 +25,7 @@ export function TeamPage() {
           <td>{leads.filter(isNewLead).length}</td>
           <td>{state.tasks.filter(task => task.ownerId === member.id && isOverdueTask(task)).length}</td>
           <td>{leads.filter(lead => lead.stage === 'Interested' || lead.stage === 'Under Negotiation').length}</td>
-          <td>{leads.filter(lead => lead.stage === 'Closed').length}</td>
+          <td>{leads.filter(lead => lead.stage === 'Closed' || lead.stage === 'Payment Received').length}</td>
           <td>{pending.length ? <Badge tone="amber">{pending.length} · {formatINR(pending.reduce((total, claim) => total + claim.amount, 0))}</Badge> : '—'}</td>
         </tr>
       })}</tbody>

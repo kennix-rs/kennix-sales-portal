@@ -3,21 +3,101 @@
  * Every gate returns the list of what's missing, like the Telesales qualification gate.
  */
 import type {
-  CallOutcome, CustomerDetails, InProcessReason, MeetingProfile, PackageType, SalesLead, SalesStage, SalesState, SiteVisitReport, StageAlert, Task, User, Visit,
+  CallOutcome, CustomerDetails, InProcessReason, MeetingProfile, PackageType, PlotSizeUnit, SalesLead, SalesStage, SalesState, SiteVisitReport, StageAlert, StageOutcome, Task, User, Visit,
 } from '../types'
-import { now, sameDay } from './utils'
+import { formatINR, now, sameDay } from './utils'
 
 /** The pipeline-by-stage columns. "Sales Rejected" journeys have left Sales and are listed separately. */
 export const STAGES: SalesStage[] = [
-  'In Process', 'Meeting Scheduled', 'Meeting Done', 'SV Scheduled', 'SV Done', 'Interested', 'Under Negotiation', 'Closed', 'Dead',
+  'In Process', 'Meeting Scheduled', 'Meeting Done', 'SV Scheduled', 'SV Done', 'Interested', 'Under Negotiation', 'Closed', 'Payment Received', 'Dead',
 ]
+
+/** The forward flow, in order. A journey only moves forward along it (In Process, Dead and Sales Rejected sit outside). */
+export const FLOW: SalesStage[] = ['Meeting Scheduled', 'Meeting Done', 'SV Scheduled', 'SV Done', 'Interested', 'Under Negotiation', 'Closed', 'Payment Received']
+
+/** The stage a journey is at on the flow; In Process counts as the stage it will resume. */
+export function flowStage(lead: Pick<SalesLead, 'stage' | 'resumeStage'>): SalesStage {
+  return lead.stage === 'In Process' ? lead.resumeStage ?? 'Meeting Scheduled' : lead.stage
+}
+
+/** True when `stage` is later on the flow than where the journey is now. */
+export function isAhead(lead: Pick<SalesLead, 'stage' | 'resumeStage'>, stage: SalesStage) {
+  return FLOW.indexOf(stage) > FLOW.indexOf(flowStage(lead))
+}
+
+/** True once the journey has reached `stage` (or gone past it). */
+export function hasReached(lead: Pick<SalesLead, 'stage' | 'resumeStage'>, stage: SalesStage) {
+  return FLOW.indexOf(flowStage(lead)) >= FLOW.indexOf(stage)
+}
+
+export const PLOT_SIZE_UNITS: PlotSizeUnit[] = ['Sqft', 'Sqyds', 'Cents']
+
+/** The call-log dropdown (Sales CRM feedback): In Process reasons, the stage moves, then Not Interested. */
+export const CALL_OUTCOME_GROUPS: { label: string; options: { value: CallOutcome; help: string }[] }[] = [
+  { label: 'In Process (next call needed)', options: [
+    { value: 'RNR', help: 'Ringing, no response' },
+    { value: 'Call Back Later', help: 'Customer asked to call later' },
+    { value: 'Switch Off', help: 'Phone switched off' },
+    { value: 'Plan Postponed', help: 'Customer has put the plan on hold' },
+  ] },
+  { label: 'Move to stage', options: [
+    { value: 'Meeting Scheduled', help: 'Fix or reconfirm a meeting' },
+    { value: 'Meeting Done', help: 'The meeting has happened; needs the meeting details filled' },
+    { value: 'SV Scheduled', help: 'Fix a site visit, even without a meeting first' },
+    { value: 'SV Done', help: 'The site visit has happened; needs the property details and package' },
+    { value: 'Interested', help: 'Customer wants to go ahead; the architect takes the requirements' },
+    { value: 'Closed', help: 'Customer accepted the quotation' },
+    { value: 'Payment Done', help: 'Token payment received; hands over to Architecture' },
+  ] },
+  { label: 'Other', options: [
+    { value: 'Spoke to Customer', help: 'Conversation without a change to the plan' },
+    { value: 'Not Interested', help: '' },
+  ] },
+]
+
+/** The stage each stage outcome moves the journey to. */
+export const OUTCOME_STAGE: Record<StageOutcome, SalesStage> = {
+  'Meeting Scheduled': 'Meeting Scheduled', 'Meeting Done': 'Meeting Done', 'SV Scheduled': 'SV Scheduled', 'SV Done': 'SV Done',
+  Interested: 'Interested', Closed: 'Closed', 'Payment Done': 'Payment Received',
+}
+
+export function isStageOutcome(outcome: CallOutcome): outcome is StageOutcome {
+  return outcome in OUTCOME_STAGE
+}
 /** Construction rate per sq ft for each package, as on the website and in the backend's `Package` table. */
 export const PACKAGE_RATES: Record<PackageType, number> = { Basic: 1800, Standard: 2000, Luxury: 2200, 'Ultra Luxury': 2500 }
 
-/** Indicative construction cost: built-up area × the package rate (null if the area isn't a number yet). */
+/** The numbers in a built-up area such as "3,200 sq ft" or the band "2,500–3,000 sq ft". */
+export function builtAreaNumbers(approxBuiltArea: string) {
+  return (approxBuiltArea.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map(part => Number(part.replace(/,/g, ''))).filter(value => value > 0).slice(0, 2)
+}
+
+/** Indicative construction cost: built-up area × the package rate (null if the area isn't a number yet). For a band, the lower end. */
 export function indicativeCost(approxBuiltArea: string, packageType: PackageType | '') {
-  const area = Number(approxBuiltArea.replace(/[^\d.]/g, ''))
-  return packageType && area > 0 ? Math.round(area * PACKAGE_RATES[packageType]) : null
+  const [area] = builtAreaNumbers(approxBuiltArea)
+  return packageType && area ? Math.round(area * PACKAGE_RATES[packageType]) : null
+}
+
+/** "₹50 L" or, for a band of areas, "₹50 L – ₹60 L". */
+export function indicativeCostLabel(approxBuiltArea: string, packageType: PackageType | '') {
+  if (!packageType) return ''
+  const costs = builtAreaNumbers(approxBuiltArea).map(area => formatINR(Math.round(area * PACKAGE_RATES[packageType])))
+  return costs.join(' – ')
+}
+
+export const PACKAGES: readonly PackageType[] = ['Basic', 'Standard', 'Luxury', 'Ultra Luxury']
+
+/** "Luxury · ₹2,200/sq ft · about ₹70.4 L for 3,200 sq ft", for the summaries and the architect. */
+export function packageLine(profile: Pick<MeetingProfile, 'packageType' | 'approxBuiltArea'>) {
+  const { packageType, approxBuiltArea } = profile
+  if (!packageType) return ''
+  const cost = indicativeCostLabel(approxBuiltArea, packageType)
+  return `${packageType} · ₹${PACKAGE_RATES[packageType].toLocaleString('en-IN')}/sq ft${cost ? ` · about ${cost} for ${approxBuiltArea}` : ''}`
+}
+
+/** "400 Sqyds" from the number and its unit. */
+export function plotSizeLabel(profile: Pick<MeetingProfile, 'plotSize' | 'plotSizeUnit'>) {
+  return profile.plotSize ? `${Number(profile.plotSize).toLocaleString('en-IN')} ${profile.plotSizeUnit}`.trim() : ''
 }
 
 export const IN_PROCESS_REASONS: InProcessReason[] = ['RNR', 'Plan Postponed', 'Call Back Later', 'Switch Off']
@@ -26,9 +106,9 @@ export function isInProcessOutcome(outcome: CallOutcome): outcome is InProcessRe
   return (IN_PROCESS_REASONS as string[]).includes(outcome)
 }
 
-/** Closed, Dead and Sales Rejected journeys are read-only in Sales. */
-export function isReadOnly(lead: SalesLead) {
-  return lead.stage === 'Closed' || lead.stage === 'Dead' || lead.stage === 'Sales Rejected'
+/** Payment Received, Dead and Sales Rejected journeys are read-only in Sales. */
+export function isReadOnly(lead: Pick<SalesLead, 'stage'>) {
+  return lead.stage === 'Payment Received' || lead.stage === 'Dead' || lead.stage === 'Sales Rejected'
 }
 
 /**
@@ -51,7 +131,7 @@ export function visitHappened(lead: Pick<SalesLead, 'visits'>) {
 }
 
 /** Stages that alert Team Leads and Managers (voice notes: "auto pop-up to the admin"). */
-export const ALERT_STAGES: SalesStage[] = ['Meeting Done', 'SV Done', 'Interested', 'Under Negotiation', 'Closed']
+export const ALERT_STAGES: SalesStage[] = ['Meeting Done', 'SV Done', 'Interested', 'Under Negotiation', 'Closed', 'Payment Received']
 
 export function alertsFor(state: SalesState, user: User, users: User[]): StageAlert[] {
   if (user.role === 'executive') return []
@@ -86,16 +166,18 @@ export function meetingFormMissing(lead: Pick<SalesLead, 'customer' | 'profile'>
   }
   if (!p.budget.trim()) missing.push('Customer budget')
   if (!p.paymentPlan) missing.push('Payment plan')
-  if (!p.plotSize.trim()) missing.push('Plot size')
+  if (!/^\d{1,6}$/.test(p.plotSize.trim())) missing.push('Plot size (number)')
+  if (!p.plotSizeUnit) missing.push('Plot size unit (Sqft, Sqyds or Cents)')
   if (!p.approxBuiltArea.trim()) missing.push('Approx. built area')
-  if (!p.packageType) missing.push('Type of package')
   if (!p.decisionMaker) missing.push('Decision maker')
   if (!p.nextAction) missing.push('Next action')
   return missing
 }
 
-export function siteVisitMissing(report: SiteVisitReport) {
+/** Everything the site visit needs before it can be marked done, including the package (chosen at this stage). */
+export function siteVisitMissing(report: SiteVisitReport, packageType?: PackageType | '') {
   const missing: string[] = []
+  if (packageType !== undefined && !packageType) missing.push('Type of package')
   if (report.actualSiteVisited !== 'Yes') missing.push('Actual site visited')
   if (!report.roadAccess) missing.push('Road access')
   if (report.roadAccess === 'Yes') {

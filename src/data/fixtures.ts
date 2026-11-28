@@ -65,7 +65,7 @@ interface Row {
   overdueFollowUp?: string
 }
 
-const ORDER: Row['progress'][] = ['Meeting Scheduled', 'Meeting Done', 'SV Scheduled', 'SV Done', 'Interested', 'Under Negotiation', 'Closed']
+const ORDER: Row['progress'][] = ['Meeting Scheduled', 'Meeting Done', 'SV Scheduled', 'SV Done', 'Interested', 'Under Negotiation', 'Closed', 'Payment Received']
 
 const ls = (journeyId: string, submittedAt: string, identified?: { at: string; title: string; location: string; area: string; askingPrice: string }): LandSourcingStatus => ({
   reference: teamReference('LS', journeyId),
@@ -90,7 +90,7 @@ const rows: Row[] = [
   { journeyId: 'KX-2026-000272', name: 'Jayant Kumar', phone: '+91 9810539121', city: 'New Chandigarh', pincode: '140901', locality: 'Mullanpur', customerType: 'Individual', propertyType: 'Individual House (1 Floor / Villa)', budget: '₹1–1.5 Cr', size: '1,500–2,000 sq ft', timeline: '6+ months', landStatus: 'Need to Source Land', meetingAt: ist('2026-11-23', '10:00'), receivedAt: '2026-11-06T10:30:00.000Z', telesalesOwner: 'Arjun Nair', owner: 's-tanvi', priority: 'Low', progress: 'Meeting Scheduled', landSourcing: ls('KX-2026-000272', '2026-11-06T10:30:00.000Z') },
   { journeyId: 'KX-2026-000278', name: 'Lakshay Gupta', phone: '+91 9810643467', city: 'Delhi NCR', pincode: '110001', locality: 'Karol Bagh', customerType: 'Individual', propertyType: 'Individual House (1 Floor / Villa)', budget: '₹1–1.5 Cr', size: '1,500–2,000 sq ft', timeline: '1–3 months', landStatus: 'Need to Source Land', meetingAt: ist('2026-11-24', '11:30'), receivedAt: '2026-10-25T10:30:00.000Z', telesalesOwner: 'Arjun Nair', owner: 's-ishaan', priority: 'Low', progress: 'Meeting Scheduled', landSourcing: ls('KX-2026-000278', '2026-10-25T10:30:00.000Z') },
   // --- Earlier own-land journeys, handed over in October ---
-  { journeyId: 'KX-2026-000196', name: 'Gurleen Kaur', phone: '+91 9876500196', city: 'Mohali', pincode: '160062', locality: 'Sector 70', customerType: 'Individual', propertyType: 'Individual House (1 Floor / Villa)', budget: '₹2–3 Cr', size: '2,500–3,000 sq ft', timeline: 'Immediate', landStatus: 'Own Land', meetingAt: ist('2026-10-08', '11:00'), receivedAt: ist('2026-10-03', '16:00'), telesalesOwner: 'Priya Singh', owner: 's-ishaan', priority: 'High', progress: 'Closed', siteVisitAt: ist('2026-10-11', '11:00'), quotation: 2_45_00_000 },
+  { journeyId: 'KX-2026-000196', name: 'Gurleen Kaur', phone: '+91 9876500196', city: 'Mohali', pincode: '160062', locality: 'Sector 70', customerType: 'Individual', propertyType: 'Individual House (1 Floor / Villa)', budget: '₹2–3 Cr', size: '2,500–3,000 sq ft', timeline: 'Immediate', landStatus: 'Own Land', meetingAt: ist('2026-10-08', '11:00'), receivedAt: ist('2026-10-03', '16:00'), telesalesOwner: 'Priya Singh', owner: 's-ishaan', priority: 'High', progress: 'Payment Received', siteVisitAt: ist('2026-10-11', '11:00'), quotation: 2_45_00_000 },
   { journeyId: 'KX-2026-000201', name: 'Manav Sethi', phone: '+91 9876500201', city: 'Panchkula', pincode: '134112', locality: 'Sector 21', customerType: 'Individual', propertyType: 'Individual House (1 Floor / Villa)', budget: '₹3–4 Cr', size: '3,000–3,500 sq ft', timeline: '1–3 months', landStatus: 'Own Land', meetingAt: ist('2026-10-10', '12:00'), receivedAt: ist('2026-10-05', '15:00'), telesalesOwner: 'Arjun Nair', owner: 's-tanvi', priority: 'High', progress: 'Closed', duplex: true, siteVisitAt: ist('2026-10-14', '10:30'), quotation: 3_40_00_000 },
   { journeyId: 'KX-2026-000205', name: 'Ritu Bansal', phone: '+91 9876500205', city: 'Zirakpur', pincode: '140603', locality: 'Dhakoli', customerType: 'Individual', propertyType: 'Individual House (1 Floor / Villa)', budget: '₹1.5–2 Cr', size: '2,000–2,500 sq ft', timeline: '1–3 months', landStatus: 'Own Land', meetingAt: ist('2026-10-15', '11:30'), receivedAt: ist('2026-10-09', '17:00'), telesalesOwner: 'Priya Singh', owner: 's-ishaan', priority: 'Medium', progress: 'Under Negotiation', siteVisitAt: ist('2026-10-20', '11:00'), quotation: 1_85_00_000, overdueFollowUp: ist('2026-11-14', '11:00') },
   { journeyId: 'KX-2026-000209', name: 'Kunal Ahuja', phone: '+91 9876500209', city: 'Gurugram', pincode: '122002', locality: 'DLF Phase 4', customerType: 'Individual', propertyType: 'Individual House (1 Floor / Villa)', budget: '₹4 Cr+', size: '3,500+ sq ft', timeline: 'Immediate', landStatus: 'Own Land', meetingAt: ist('2026-10-17', '15:00'), receivedAt: ist('2026-10-11', '12:00'), telesalesOwner: 'Arjun Nair', owner: 's-manish', priority: 'High', progress: 'Under Negotiation', duplex: true, siteVisitAt: ist('2026-10-22', '12:00'), quotation: 4_60_00_000 },
@@ -151,13 +151,14 @@ function buildLead(row: Row, tasks: Task[], claims: TravelClaim[], alerts: Stage
     propertyType: salesType, plotRegistered: ownLand ? 'Yes' : '', registrationStatus: '', govtApproval: ownLand ? (row.progress === 'Meeting Done' ? 'No' : 'Yes') : '',
     budget: row.budget, paymentPlan: row.budget.includes('4 Cr') ? 'Self' : row.budget.includes('Below') ? 'Loan' : '50:50',
     nextAction: reached('SV Scheduled') || !ownLand ? 'Site Visit' : 'Follow-up Call',
-    plotSize: ownLand ? `${row.size.split('–')[0].replace('+', '')} sq ft` : row.size, dimensions: ownLand ? '40 ft × 60 ft' : '',
+    plotSize: row.size.split('–')[0].replace(/\D/g, ''), plotSizeUnit: 'Sqft', dimensions: ownLand ? '40 ft × 60 ft' : '',
     approxBuiltArea: row.size, decisionMaker: isGroup ? 'Dependent' : 'Self',
-    packageType: row.budget.includes('4 Cr') ? 'Ultra Luxury' : row.budget.includes('3–4') ? 'Luxury' : row.budget.includes('Below') || row.budget.includes('1–1.5') ? 'Basic' : 'Standard',
+    // The package is chosen at the site visit stage.
+    packageType: !reached('SV Scheduled') ? '' : row.budget.includes('4 Cr') ? 'Ultra Luxury' : row.budget.includes('3–4') ? 'Luxury' : row.budget.includes('Below') || row.budget.includes('1–1.5') ? 'Basic' : 'Standard',
   } : {
     customerType: isGroup ? 'Group of People' : 'Individual', groupKind: '', landStatus: row.landStatus,
     propertyType: row.propertyType === 'Individual House (1 Floor / Villa)' ? '' : salesType, plotRegistered: '', registrationStatus: '',
-    govtApproval: '', budget: row.budget, paymentPlan: '', nextAction: '', plotSize: '', dimensions: '', approxBuiltArea: '', decisionMaker: '', packageType: '',
+    govtApproval: '', budget: row.budget, paymentPlan: '', nextAction: '', plotSize: '', plotSizeUnit: '', dimensions: '', approxBuiltArea: '', decisionMaker: '', packageType: '',
   }
   if (reached('Meeting Done')) {
     const done = visits[0].completed!.at
@@ -174,7 +175,7 @@ function buildLead(row: Row, tasks: Task[], claims: TravelClaim[], alerts: Stage
   if (reached('SV Done')) {
     Object.assign(siteVisit, {
       actualSiteVisited: 'Yes', roadAccess: 'Yes', roadFacingWidth: '40 ft', roadWidth: '30 ft',
-      photos: ['plot-front.jpg', 'road-facing.jpg'], propertyDocuments: row.progress === 'Closed' ? ['registry-copy.pdf'] : [],
+      photos: ['plot-front.jpg', 'road-facing.jpg'], propertyDocuments: reached('Closed') ? ['registry-copy.pdf'] : [],
       soilTest: 'OK', borewell: row.journeyId.endsWith('5') ? 'No' : 'Yes',
     } satisfies Partial<SiteVisitReport>)
     const done = visits[1].completed!.at
@@ -193,13 +194,18 @@ function buildLead(row: Row, tasks: Task[], claims: TravelClaim[], alerts: Stage
   if (architecture && !reached('Under Negotiation')) {
     tasks.push({ id: id('TSK'), journeyId: row.journeyId, type: 'Architect Call', title: `Call with ${ARCHITECT} and the customer to take requirements`, dueAt: architecture.callAt, status: 'Open', ownerId: row.owner })
   }
-  const closing = row.progress === 'Closed' && row.quotation ? {
+  const dealClosed = reached('Closed') && architecture?.shared ? { at: shift(architecture.shared.at, 24 * 4), by: owner } : undefined
+  if (dealClosed) activities.push({ id: id('ACT'), type: 'Deal closed', description: 'Customer accepted the quotation; token payment to collect.', actor: owner, createdAt: dealClosed.at })
+  if (dealClosed && !reached('Payment Received')) {
+    tasks.push({ id: id('TSK'), journeyId: row.journeyId, type: 'Collect Payment', title: 'Collect the token payment', dueAt: ist('2026-11-17', '12:00'), status: 'Open', ownerId: row.owner })
+  }
+  const closing = reached('Payment Received') && row.quotation ? {
     tokenAmount: row.quotation >= 3_00_00_000 ? 3_00_000 : 2_00_000, paidAt: shift(architecture!.shared!.at, 24 * 6),
     paymentReference: `UTR${row.journeyId.slice(-6)}0042`, handoverCallAt: shift(architecture!.shared!.at, 24 * 8),
   } : undefined
   if (closing) {
     tasks.push({ id: id('TSK'), journeyId: row.journeyId, type: 'Handover Call', title: `Handover call: customer, ${ARCHITECT} and Sales`, dueAt: closing.handoverCallAt, status: 'Done', ownerId: row.owner })
-    activities.push({ id: id('ACT'), type: 'Closed', description: `Token amount received; handed over to the Architecture team.`, actor: owner, createdAt: closing.paidAt })
+    activities.push({ id: id('ACT'), type: 'Payment received', description: `Token amount received; handed over to the Architecture team.`, actor: owner, createdAt: closing.paidAt })
   }
 
   let stage: SalesStage = row.progress
@@ -268,7 +274,8 @@ function buildLead(row: Row, tasks: Task[], claims: TravelClaim[], alerts: Stage
   if (reached('SV Done')) alert('SV Done', visits[1]?.completed?.at)
   if (reached('Interested') && architecture) alert('Interested', shift(architecture.callAt, -24))
   if (architecture?.shared) alert('Under Negotiation', architecture.shared.at)
-  if (closing) alert('Closed', closing.paidAt)
+  if (dealClosed) alert('Closed', dealClosed.at)
+  if (closing) alert('Payment Received', closing.paidAt)
 
   return {
     journeyId: row.journeyId,
@@ -292,6 +299,7 @@ function buildLead(row: Row, tasks: Task[], claims: TravelClaim[], alerts: Stage
     calls,
     feedback: feedback.sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     ...(architecture ? { architecture } : {}),
+    ...(dealClosed ? { dealClosed } : {}),
     ...(closing ? { closing } : {}),
     ...(deadReason ? { deadReason } : {}),
     ...(returnedToTelesales ? { returnedToTelesales } : {}),

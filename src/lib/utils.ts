@@ -64,7 +64,8 @@ export function stageTone(stage: SalesStage) {
     'SV Done': 'teal',
     Interested: 'green',
     'Under Negotiation': 'orange',
-    Closed: 'green',
+    Closed: 'teal',
+    'Payment Received': 'green',
     Dead: 'slate',
     'Sales Rejected': 'red',
   } as const)[stage]

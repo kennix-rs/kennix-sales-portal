@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createInitialState, previewUsers, TELESALES_SENT_JOURNEYS } from '../data/fixtures'
-import { alertsFor, allowanceFor, indicativeCost, isNewLead, meetingFormMissing, recentInProcessAttempts, siteVisitMissing, STAGES, visibleLeads } from '../lib/rules'
+import { alertsFor, allowanceFor, indicativeCost, indicativeCostLabel, isNewLead, meetingFormMissing, plotSizeLabel, recentInProcessAttempts, siteVisitMissing, STAGES, visibleLeads } from '../lib/rules'
+import { formatINR } from '../lib/utils'
 import { LocalSalesService, SalesError } from '../services/salesService'
 import type { MeetingProfile, SalesLead, SiteVisitReport } from '../types'
 
@@ -12,7 +13,7 @@ const inFuture = (days: number, hour = 11) => new Date(Date.UTC(2026, 10, 16 + d
 const fullProfile: MeetingProfile = {
   customerType: 'Individual', groupKind: '', landStatus: 'Own Land', propertyType: 'Duplex Villa', plotRegistered: 'Yes',
   registrationStatus: '', govtApproval: 'Yes', budget: '₹4.2 Cr', paymentPlan: 'Self', nextAction: 'Site Visit',
-  plotSize: '3,600 sq ft', dimensions: '60 ft × 60 ft', approxBuiltArea: '5,000 sq ft', decisionMaker: 'Self', packageType: 'Ultra Luxury',
+  plotSize: '3600', plotSizeUnit: 'Sqft', dimensions: '60 ft × 60 ft', approxBuiltArea: '5,000 sq ft', decisionMaker: 'Self', packageType: 'Ultra Luxury',
 }
 const fullReport: SiteVisitReport = {
   actualSiteVisited: 'Yes', roadAccess: 'Yes', roadFacingWidth: '60 ft', roadWidth: '40 ft',
@@ -55,13 +56,17 @@ describe('Sales demo data', () => {
   it('shows every pipeline stage plus a journey sent back to Telesales, and done stages have their data', () => {
     expect(new Set(state.leads.map(item => item.stage))).toEqual(new Set([...STAGES, 'Sales Rejected']))
     expect(state.leads.find(entry => entry.journeyId === 'KX-2026-000233')).toMatchObject({ stage: 'Sales Rejected', returnedToTelesales: { attempts: 0 } })
-    for (const item of state.leads.filter(entry => ['Meeting Done', 'SV Scheduled', 'SV Done', 'Interested', 'Under Negotiation', 'Closed'].includes(entry.stage))) {
+    for (const item of state.leads.filter(entry => ['Meeting Done', 'SV Scheduled', 'SV Done', 'Interested', 'Under Negotiation', 'Closed', 'Payment Received'].includes(entry.stage))) {
       expect(meetingFormMissing(item)).toEqual([])
     }
-    for (const item of state.leads.filter(entry => ['SV Done', 'Interested', 'Under Negotiation', 'Closed'].includes(entry.stage))) {
-      expect(siteVisitMissing(item.siteVisit)).toEqual([])
+    for (const item of state.leads.filter(entry => ['SV Done', 'Interested', 'Under Negotiation', 'Closed', 'Payment Received'].includes(entry.stage))) {
+      expect(siteVisitMissing(item.siteVisit, item.profile.packageType)).toEqual([])
     }
-    expect(state.leads.filter(entry => entry.stage === 'Closed').every(entry => entry.closing && entry.architecture?.quotation && entry.architecture.shared)).toBe(true)
+    // Closed = the customer accepted the quotation; Payment Received = the token is in.
+    expect(state.leads.filter(entry => entry.stage === 'Closed').every(entry => entry.dealClosed && !entry.closing && entry.architecture?.shared)).toBe(true)
+    expect(state.leads.filter(entry => entry.stage === 'Payment Received').every(entry => entry.dealClosed && entry.closing && entry.architecture?.quotation && entry.architecture.shared)).toBe(true)
+    // The package is chosen at the site visit stage, so journeys at Meeting Done don't have one yet.
+    expect(state.leads.filter(entry => entry.stage === 'Meeting Done').every(entry => !entry.profile.packageType)).toBe(true)
   })
 
   it('marks every first Sales meeting as fixed by Telesales, and Sales-fixed visits as Sales', () => {
@@ -90,12 +95,23 @@ describe('Sales rules', () => {
     expect(meetingFormMissing({ customer: base.customer, profile: sourcing })).toEqual([])
   })
 
-  it('asks for the type of package and prices it from the website rates', () => {
+  it('asks for the plot size as a number with a unit, and the package at the site visit', () => {
     const base = createInitialState().leads.find(item => item.journeyId === 'KX-2026-000270')!
-    expect(meetingFormMissing({ customer: base.customer, profile: { ...fullProfile, packageType: '' } })).toContain('Type of package')
+    expect(meetingFormMissing({ customer: base.customer, profile: { ...fullProfile, packageType: '' } })).toEqual([])
+    expect(meetingFormMissing({ customer: base.customer, profile: { ...fullProfile, plotSize: '400 Sqyds' } })).toContain('Plot size (number)')
+    expect(meetingFormMissing({ customer: base.customer, profile: { ...fullProfile, plotSizeUnit: '' } })).toContain('Plot size unit (Sqft, Sqyds or Cents)')
+    expect(plotSizeLabel({ plotSize: '400', plotSizeUnit: 'Sqyds' })).toBe('400 Sqyds')
+    expect(siteVisitMissing(fullReport, '')).toContain('Type of package')
+    expect(siteVisitMissing(fullReport, 'Luxury')).toEqual([])
+  })
+
+  it('prices the package from the website rates', () => {
     expect(indicativeCost('5,000 sq ft', 'Ultra Luxury')).toBe(1_25_00_000)
     expect(indicativeCost('3,200 sq ft', 'Basic')).toBe(57_60_000)
     expect(indicativeCost('', 'Luxury')).toBeNull()
+    // A band of areas prices both ends, not one long number.
+    expect(indicativeCost('2,500–3,000 sq ft', 'Standard')).toBe(50_00_000)
+    expect(indicativeCostLabel('2,500–3,000 sq ft', 'Standard')).toBe(`${formatINR(50_00_000)} – ${formatINR(60_00_000)}`)
   })
 
   it('needs road widths only with road access, and always 2 photos', () => {
@@ -137,9 +153,11 @@ describe('Sales journey through the service', () => {
     let current = await lead('KX-2026-000270')
     expect(current).toMatchObject({ stage: 'In Process', inProcessReason: 'RNR', resumeStage: 'Meeting Scheduled' })
     expect(current.feedback.at(-1)).toMatchObject({ team: 'Sales', outcome: 'RNR', author: 'Ishaan Bhatia' })
-    await service.logCall('KX-2026-000270', { outcome: 'Meeting Confirmed', notes: 'Confirmed for Sunday' }, ishaan)
+    const meeting = current.visits[0]
+    await service.logCall('KX-2026-000270', { outcome: 'Meeting Scheduled', notes: 'Confirmed for Sunday', visitAt: meeting.scheduledAt, place: meeting.place }, ishaan)
     current = await lead('KX-2026-000270')
     expect(current.stage).toBe('Meeting Scheduled')
+    expect(current.visits[0].confirmedAt).toBeTruthy()
     expect(isNewLead(current)).toBe(false)
     const tasks = (await service.getState()).tasks.filter(task => task.journeyId === 'KX-2026-000270' && task.status === 'Open')
     expect(tasks).toEqual([])
@@ -170,9 +188,11 @@ describe('Sales journey through the service', () => {
     await service.saveSiteVisitReport(id, { ...fullReport, photos: ['plot.jpg'] }, ishaan)
     await expect(service.completeSiteVisit(id, ishaan)).rejects.toMatchObject({ missing: expect.arrayContaining(['2 images of plot and road facing']) })
     for (const point of ['start', 'arrive', 'complete'] as const) await service.checkIn(id, sv, point, ishaan)
-    await service.saveSiteVisitReport(id, fullReport, ishaan)
+    await service.saveSiteVisitReport(id, fullReport, ishaan, '')
+    await expect(service.completeSiteVisit(id, ishaan)).rejects.toMatchObject({ missing: ['Type of package'] })
+    await service.saveSiteVisitReport(id, fullReport, ishaan, 'Ultra Luxury')
     await service.completeSiteVisit(id, ishaan)
-    expect((await lead(id)).stage).toBe('SV Done')
+    expect((await lead(id))).toMatchObject({ stage: 'SV Done', profile: { packageType: 'Ultra Luxury' } })
 
     await service.markInterested(id, 'Ar. Nikhil Bose', inFuture(10), ishaan)
     await expect(service.shareQuotation(id, ishaan)).rejects.toThrow('not uploaded a quotation')
@@ -183,13 +203,17 @@ describe('Sales journey through the service', () => {
     current = await lead(id)
     expect(current.stage).toBe('Under Negotiation')
     expect(current.architecture?.shared).toMatchObject({ via: 'WhatsApp', by: 'Ishaan Bhatia' })
-    await service.closeDeal(id, { tokenAmount: 2_00_000, paymentReference: 'UTR123', handoverCallAt: inFuture(14) }, ishaan)
+    await service.closeDeal(id, ishaan)
     current = await lead(id)
-    expect(current.stage).toBe('Closed')
+    expect(current).toMatchObject({ stage: 'Closed', dealClosed: { by: 'Ishaan Bhatia' } })
+    expect(current.closing).toBeUndefined()
+    await service.recordPayment(id, { tokenAmount: 2_00_000, paymentReference: 'UTR123', handoverCallAt: inFuture(14) }, ishaan)
+    current = await lead(id)
+    expect(current.stage).toBe('Payment Received')
     expect(current.closing).toMatchObject({ tokenAmount: 2_00_000, paymentReference: 'UTR123' })
     // Each key stage alerted the Team Lead and Manager.
     const stages = (await service.getState()).alerts.filter(alert => alert.journeyId === id).map(alert => alert.stage)
-    expect(stages).toEqual(['Meeting Done', 'SV Done', 'Interested', 'Under Negotiation', 'Closed'])
+    expect(stages).toEqual(['Meeting Done', 'SV Done', 'Interested', 'Under Negotiation', 'Closed', 'Payment Received'])
     await expect(service.logCall(id, { outcome: 'Spoke to Customer', notes: 'Checking in' }, ishaan)).rejects.toThrow('read-only')
   })
 
@@ -237,5 +261,68 @@ describe('Sales journey through the service', () => {
     expect((await service.getState()).claims.find(claim => claim.id === ishaanClaim.id)).toMatchObject({ status: 'Approved', decidedBy: 'Manish Kohli' })
     const manishClaim = state.claims.find(claim => claim.ownerId === 's-manish' && claim.status === 'Pending Approval')
     if (manishClaim) await expect(service.decideClaim(manishClaim.id, true, '', manish)).rejects.toThrow('your own')
+  })
+})
+
+describe('Call log moves the journey to the stage picked (Sales CRM feedback)', () => {
+  it('goes straight to a site visit when the customer asks, cancelling the meeting', async () => {
+    // Arnav Chopra: own land, meeting scheduled, no meeting yet.
+    await expect(service.logCall('KX-2026-000270', { outcome: 'SV Scheduled', notes: 'Wants us to see the plot first' }, ishaan)).rejects.toThrow('Choose the site visit date and time')
+    await service.logCall('KX-2026-000270', { outcome: 'SV Scheduled', notes: 'Wants us to see the plot first', visitAt: inFuture(2), place: 'Customer plot, Sector 65' }, ishaan)
+    const current = await lead('KX-2026-000270')
+    expect(current.stage).toBe('SV Scheduled')
+    expect(current.visits.find(visit => visit.kind === 'Sales Meeting')?.status).toBe('Cancelled')
+    expect(current.visits.find(visit => visit.kind === 'Site Visit')).toMatchObject({ status: 'Scheduled', fixedBy: 'Sales' })
+    expect(current.calls[0]).toMatchObject({ outcome: 'SV Scheduled' })
+  })
+
+  it('still waits for Land Sourcing before a direct site visit', async () => {
+    await expect(service.logCall('KX-2026-000264', { outcome: 'SV Scheduled', notes: 'Asked to see land', visitAt: inFuture(2), place: 'Zirakpur' }, ishaan)).rejects.toThrow('Land Sourcing has not identified land yet')
+    expect((await lead('KX-2026-000264')).calls).toHaveLength(0)
+  })
+
+  it('marks the meeting done from a call only once the meeting details are filled, without a travel claim', async () => {
+    const id = 'KX-2026-000270'
+    await expect(service.logCall(id, { outcome: 'Meeting Done', notes: 'Met at our office' }, ishaan)).rejects.toMatchObject({ missing: expect.arrayContaining(['Payment plan']) })
+    const current = await lead(id)
+    await service.saveMeetingForm(id, current.customer, fullProfile, ishaan)
+    await service.logCall(id, { outcome: 'Meeting Done', notes: 'Met at our office' }, ishaan)
+    const after = await lead(id)
+    expect(after.stage).toBe('Meeting Done')
+    expect(after.visits[0]).toMatchObject({ status: 'Completed' })
+    expect((await service.getState()).claims.some(claim => claim.visitId === after.visits[0].id)).toBe(false)
+  })
+
+  it('keeps the journey at Meeting Done when the meeting is re-scheduled', async () => {
+    // Prerna Dutta: meeting done, own land.
+    await service.scheduleVisit('KX-2026-000226', 'Follow-up Meeting', inFuture(3), 'South City, Ludhiana', tanvi)
+    const current = await lead('KX-2026-000226')
+    expect(current.stage).toBe('Meeting Done')
+    expect(current.visits.find(visit => visit.kind === 'Follow-up Meeting')).toMatchObject({ status: 'Scheduled' })
+  })
+
+  it('only moves forward: a meeting fixed on an interested journey keeps it Interested', async () => {
+    // Shalini Verma: interested.
+    await service.logCall('KX-2026-000212', { outcome: 'Meeting Scheduled', notes: 'Wants to meet the architect', visitAt: inFuture(4), place: 'Sector 36, Chandigarh' }, tanvi)
+    expect((await lead('KX-2026-000212')).stage).toBe('Interested')
+  })
+
+  it('needs the package before Interested', async () => {
+    // Prerna Dutta: meeting done, no site visit, no package yet.
+    await expect(service.logCall('KX-2026-000226', { outcome: 'Interested', notes: 'Wants to go ahead', architect: 'Ar. Nikhil Bose', architectCallAt: inFuture(3) }, tanvi)).rejects.toThrow('Choose the package first')
+    await service.setPackage('KX-2026-000226', 'Standard', tanvi)
+    await service.logCall('KX-2026-000226', { outcome: 'Interested', notes: 'Wants to go ahead', architect: 'Ar. Nikhil Bose', architectCallAt: inFuture(3) }, tanvi)
+    expect(await lead('KX-2026-000226')).toMatchObject({ stage: 'Interested', architecture: { architect: 'Ar. Nikhil Bose' } })
+  })
+
+  it('closes the deal, then records the payment, from calls', async () => {
+    // Ritu Bansal: under negotiation with a shared quotation.
+    await service.logCall('KX-2026-000205', { outcome: 'Closed', notes: 'Accepted the quotation' }, ishaan)
+    expect(await lead('KX-2026-000205')).toMatchObject({ stage: 'Closed', dealClosed: { by: 'Ishaan Bhatia' } })
+    await expect(service.logCall('KX-2026-000205', { outcome: 'Payment Done', notes: 'Token paid', tokenAmount: 2_00_000, paymentReference: '' , handoverCallAt: inFuture(5) }, ishaan)).rejects.toThrow('payment reference')
+    await service.logCall('KX-2026-000205', { outcome: 'Payment Done', notes: 'Token paid by NEFT', tokenAmount: 2_00_000, paymentReference: 'UTR777', handoverCallAt: inFuture(5) }, ishaan)
+    const current = await lead('KX-2026-000205')
+    expect(current).toMatchObject({ stage: 'Payment Received', closing: { tokenAmount: 2_00_000, paymentReference: 'UTR777' } })
+    await expect(service.logCall('KX-2026-000205', { outcome: 'Spoke to Customer', notes: 'Checking in' }, ishaan)).rejects.toThrow('read-only')
   })
 })

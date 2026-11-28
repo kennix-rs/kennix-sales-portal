@@ -5,15 +5,18 @@
  */
 import { createInitialState, PASSWORD, previewUsers } from '../data/fixtures'
 import { captureStamp } from '../lib/geo'
-import { ALERT_STAGES, allowanceFor, isInProcessOutcome, isReadOnly, meetingFormMissing, recentInProcessAttempts, RETURN_RULE, siteVisitMissing, visibleOwnerIds, visitHappened } from '../lib/rules'
+import {
+  ALERT_STAGES, allowanceFor, flowStage, hasReached, isAhead, isInProcessOutcome, isReadOnly, isStageOutcome, meetingFormMissing, recentInProcessAttempts, RETURN_RULE,
+  siteVisitMissing, visibleOwnerIds, visitHappened,
+} from '../lib/rules'
 import { makeId, now } from '../lib/utils'
 import type {
-  CallOutcome, CustomerDetails, MeetingProfile, SalesLead, SalesStage, SalesState, SiteVisitReport, Task,
+  CallOutcome, CustomerDetails, MeetingProfile, PackageType, SalesLead, SalesStage, SalesState, SiteVisitReport, StageOutcome, Task,
   TaskType, User, Visit, VisitKind,
 } from '../types'
 
-/** v2: voice-note changes (Sales Rejected, Plan Postponed, alerts, who fixed each visit). */
-export const STORAGE_KEY = 'kennix.sales.state.v2'
+/** v3: Sales CRM feedback (call-log stages, Payment Received, plot size unit, package at the site visit). */
+export const STORAGE_KEY = 'kennix.sales.state.v3'
 
 export class SalesError extends Error {
   missing?: string[]
@@ -30,8 +33,16 @@ export interface CallInput {
   notes: string
   /** Required for the In Process outcomes: RNR, Plan Postponed, Call Back Later and Switch Off. */
   nextCallAt?: string
-  /** Required for Rescheduled: the meeting's new date and time. */
-  newVisitAt?: string
+  /** Meeting Scheduled and SV Scheduled: when and where. */
+  visitAt?: string
+  place?: string
+  /** Interested: the architect and the requirement call with the customer. */
+  architect?: string
+  architectCallAt?: string
+  /** Payment Done: the token payment and the handover call. */
+  tokenAmount?: number
+  paymentReference?: string
+  handoverCallAt?: string
 }
 
 export interface ClosingInput {
@@ -68,7 +79,7 @@ export class LocalSalesService {
   private lead(state: SalesState, journeyId: string, actor: User, { editable = true } = {}) {
     const lead = state.leads.find(item => item.journeyId === journeyId)
     if (!lead || !visibleOwnerIds(actor, previewUsers).has(lead.ownerId)) throw new SalesError('Journey not found')
-    if (editable && lead.stage === 'Closed') throw new SalesError('This journey is closed and handed over; it is read-only in Sales')
+    if (editable && lead.stage === 'Payment Received') throw new SalesError('The payment is received and the journey handed over; it is read-only in Sales')
     if (editable && lead.stage === 'Dead') throw new SalesError('This journey is marked dead and is read-only')
     if (editable && lead.stage === 'Sales Rejected') throw new SalesError('This journey was sent back to Telesales and is read-only in Sales')
     return lead
@@ -136,23 +147,24 @@ export class LocalSalesService {
 
   // --- Calls and the feedback thread --------------------------------------------------------
 
-  /** Every Sales call needs a comment; it's added to the journey's feedback thread. */
+  /**
+   * Every Sales call needs a comment; it's added to the journey's feedback thread. The outcome is
+   * picked from the call-log dropdown (Sales CRM feedback, 2026-11-28): In Process reasons, a stage
+   * to move to, Spoke to Customer or Not Interested. A stage outcome runs the same gate as the tab
+   * that does the same thing, and only ever moves the journey forward.
+   */
   async logCall(journeyId: string, input: CallInput, actor: User) {
     this.change(state => {
       const lead = this.lead(state, journeyId, actor)
       const notes = input.notes.trim()
       if (notes.length < 5) throw new SalesError('Add a short comment about the call')
       const at = now().toISOString()
-      const scheduled = lead.visits.filter(visit => visit.status === 'Scheduled').sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))[0]
 
       if (isInProcessOutcome(input.outcome) && recentInProcessAttempts(lead) + 1 < RETURN_RULE.attempts) {
         this.future(input.nextCallAt, 'next call date and time')
       }
-      if (input.outcome === 'Meeting Confirmed' && !scheduled) throw new SalesError('There is no scheduled meeting or site visit to confirm')
-      if (input.outcome === 'Rescheduled') {
-        if (!scheduled) throw new SalesError('There is no scheduled meeting or site visit to reschedule')
-        this.future(input.newVisitAt, 'new date and time')
-      }
+      // Stage outcomes first: if a gate refuses, nothing is saved.
+      if (isStageOutcome(input.outcome)) this.applyStageOutcome(state, lead, input.outcome, input, actor)
 
       lead.calls.unshift({ id: makeId('CALL'), at, outcome: input.outcome, notes, employee: actor.name })
       lead.feedback.push({ id: makeId('FB'), text: notes, author: actor.name, team: 'Sales', createdAt: at, outcome: input.outcome })
@@ -176,19 +188,163 @@ export class LocalSalesService {
         else this.returnToTelesalesIn(state, lead, notes, 0, actor)
         return
       }
-      if (lead.stage === 'In Process') this.setStage(lead, lead.resumeStage ?? 'Meeting Scheduled')
-      if (input.outcome === 'Meeting Confirmed' && scheduled) {
-        scheduled.confirmedAt = at
-        this.log(lead, actor, 'Meeting confirmed', `${scheduled.kind} on ${new Date(scheduled.scheduledAt).toLocaleString('en-IN')} reconfirmed with the customer.`)
-      } else if (input.outcome === 'Rescheduled' && scheduled) {
-        const previous = scheduled.scheduledAt
-        scheduled.scheduledAt = input.newVisitAt!
-        scheduled.confirmedAt = at
-        this.log(lead, actor, 'Rescheduled', `${scheduled.kind} moved from ${new Date(previous).toLocaleString('en-IN')} to ${new Date(input.newVisitAt!).toLocaleString('en-IN')}.`)
-      } else {
-        this.log(lead, actor, 'Call', `Spoke to the customer.`)
+      if (input.outcome === 'Spoke to Customer') {
+        if (lead.stage === 'In Process') this.setStage(lead, lead.resumeStage ?? 'Meeting Scheduled')
+        this.log(lead, actor, 'Call', 'Spoke to the customer.')
       }
     })
+  }
+
+  private applyStageOutcome(state: SalesState, lead: SalesLead, outcome: StageOutcome, input: CallInput, actor: User) {
+    switch (outcome) {
+      case 'Meeting Scheduled': return this.scheduleMeetingIn(state, lead, input.visitAt, input.place ?? '', actor)
+      case 'Meeting Done': return this.meetingDoneIn(state, lead, actor, { requireCheckIn: false })
+      case 'SV Scheduled': return this.scheduleSiteVisitIn(state, lead, input.visitAt, input.place ?? '', actor)
+      case 'SV Done': return this.siteVisitDoneIn(state, lead, actor, { requireCheckIn: false })
+      case 'Interested': return this.interestedIn(state, lead, input.architect ?? '', input.architectCallAt, actor)
+      case 'Closed': return this.dealClosedIn(state, lead, actor)
+      case 'Payment Done': return this.paymentIn(state, lead, { tokenAmount: input.tokenAmount ?? 0, paymentReference: input.paymentReference ?? '', handoverCallAt: input.handoverCallAt ?? '' }, actor)
+    }
+  }
+
+  /** Moves the journey forward to `stage` (never back), alerting for the key stages. */
+  private forwardTo(state: SalesState, lead: SalesLead, stage: SalesStage, actor: User) {
+    if (isAhead(lead, stage)) this.advanceTo(state, lead, stage, actor)
+    else if (lead.stage === 'In Process') this.setStage(lead, flowStage(lead))
+  }
+
+  private scheduled(lead: SalesLead, kinds: VisitKind[]) {
+    return lead.visits.filter(visit => visit.status === 'Scheduled' && kinds.includes(visit.kind)).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))[0]
+  }
+
+  /** Cancels any other scheduled visit, e.g. the meeting when the customer asks for the site visit straight away. */
+  private cancelOthers(lead: SalesLead, keep: Visit | undefined, why: string, actor: User) {
+    lead.visits.forEach(visit => {
+      if (visit.status === 'Scheduled' && visit !== keep) {
+        visit.status = 'Cancelled'
+        this.log(lead, actor, `${visit.kind} cancelled`, why)
+      }
+    })
+  }
+
+  /**
+   * Fixes or reconfirms a meeting. Before any meeting has happened the journey moves to Meeting
+   * Scheduled; once one has, a further meeting is a re-scheduled meeting and the stage stays
+   * (Sales CRM feedback: "Meeting Re-schedule … should be under Meeting Done stage only").
+   */
+  private scheduleMeetingIn(state: SalesState, lead: SalesLead, at: string | undefined, place: string, actor: User) {
+    this.future(at, 'meeting date and time')
+    if (!place.trim()) throw new SalesError('Add where the meeting will happen')
+    const meetingHappened = lead.visits.some(visit => MEETINGS.includes(visit.kind) && visit.status === 'Completed')
+    let meeting = this.scheduled(lead, MEETINGS)
+    if (meeting) {
+      const previous = meeting.scheduledAt
+      Object.assign(meeting, { scheduledAt: at!, place: place.trim(), confirmedAt: now().toISOString() })
+      this.log(lead, actor, previous === at ? 'Meeting confirmed' : 'Meeting rescheduled', `${meeting.kind} on ${new Date(at!).toLocaleString('en-IN')} at ${place.trim()}${previous === at ? ' reconfirmed with the customer' : ''}.`)
+    } else {
+      const kind: VisitKind = lead.visits.some(visit => visit.kind === 'Sales Meeting' && visit.status !== 'Cancelled') ? 'Follow-up Meeting' : 'Sales Meeting'
+      meeting = { id: makeId('VIS'), kind, fixedBy: 'Sales', scheduledAt: at!, place: place.trim(), status: 'Scheduled', ownerId: lead.ownerId, confirmedAt: now().toISOString() }
+      lead.visits.push(meeting)
+      this.log(lead, actor, `${kind} scheduled`, `${kind} on ${new Date(at!).toLocaleString('en-IN')} at ${place.trim()}.`)
+    }
+    this.cancelOthers(lead, meeting, 'Replaced by a meeting the customer asked for.', actor)
+    if (meetingHappened) this.forwardTo(state, lead, 'Meeting Done', actor)
+    else this.setStage(lead, 'Meeting Scheduled')
+  }
+
+  /** The site visit can be fixed from any open stage, so a customer can ask for it before a meeting. */
+  private scheduleSiteVisitIn(state: SalesState, lead: SalesLead, at: string | undefined, place: string, actor: User) {
+    if (lead.queue === 'New Lead for Land Sourcing' && lead.landSourcing?.status !== 'Land Identified') {
+      throw new SalesError('Land Sourcing has not identified land yet, so there is no site to visit')
+    }
+    this.future(at, 'site visit date and time')
+    if (!place.trim()) throw new SalesError('Add the site to visit')
+    let visit = this.scheduled(lead, ['Site Visit'])
+    if (visit) {
+      Object.assign(visit, { scheduledAt: at!, place: place.trim(), confirmedAt: now().toISOString() })
+      this.log(lead, actor, 'Site visit rescheduled', `Site visit on ${new Date(at!).toLocaleString('en-IN')} at ${place.trim()}.`)
+    } else {
+      visit = { id: makeId('VIS'), kind: 'Site Visit', fixedBy: 'Sales', scheduledAt: at!, place: place.trim(), status: 'Scheduled', ownerId: lead.ownerId, confirmedAt: now().toISOString() }
+      lead.visits.push(visit)
+      this.log(lead, actor, 'Site Visit scheduled', `Site visit on ${new Date(at!).toLocaleString('en-IN')} at ${place.trim()}.`)
+    }
+    this.cancelOthers(lead, visit, 'The customer asked for the site visit instead.', actor)
+    if (hasReached(lead, 'SV Scheduled')) this.forwardTo(state, lead, 'SV Scheduled', actor)
+    else this.setStage(lead, 'SV Scheduled')
+  }
+
+  /** Completes the scheduled visit, or records one that happened without the app (no location, no travel claim). */
+  private completeVisitWithoutCheckIn(lead: SalesLead, kinds: VisitKind[], place: string) {
+    const open = this.scheduled(lead, kinds)
+    if (open) { open.status = 'Completed'; return open }
+    const visit: Visit = { id: makeId('VIS'), kind: kinds[0], fixedBy: 'Sales', scheduledAt: now().toISOString(), place, status: 'Completed', ownerId: lead.ownerId }
+    lead.visits.push(visit)
+    return visit
+  }
+
+  private meetingDoneIn(state: SalesState, lead: SalesLead, actor: User, { requireCheckIn }: { requireCheckIn: boolean }) {
+    const missing = meetingFormMissing(lead)
+    if (requireCheckIn) {
+      if (lead.stage !== 'Meeting Scheduled') throw new SalesError('Only a scheduled meeting can be marked done')
+      const meeting = [...lead.visits].filter(visit => MEETINGS.includes(visit.kind)).sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))[0]
+      if (meeting?.status !== 'Completed') missing.unshift('Meeting check-in: Start meeting, Arrived at client location, Meeting completed')
+    }
+    if (missing.length) throw new SalesError(requireCheckIn ? 'Complete these before marking the meeting done' : 'Fill the meeting details in the Meeting tab first', missing)
+    if (!requireCheckIn) this.completeVisitWithoutCheckIn(lead, ['Sales Meeting', 'Follow-up Meeting'], `${lead.customer.location}, ${lead.customer.city}`)
+    this.forwardTo(state, lead, 'Meeting Done', actor)
+    const action = lead.profile.nextAction
+    if (action === 'Follow-up Call') this.addTask(state, lead, 'Follow-up Call', 'Follow-up call after the meeting', new Date(now().getTime() + 2 * 86_400_000).toISOString())
+    if (action === 'Quotation') this.addTask(state, lead, 'Quotation', 'Prepare the quotation with the architect', new Date(now().getTime() + 3 * 86_400_000).toISOString())
+    this.log(lead, actor, 'Meeting done', `Meeting completed${requireCheckIn ? '' : ' (recorded from a call, no location check-in)'}. Next action: ${action}.`)
+  }
+
+  private siteVisitDoneIn(state: SalesState, lead: SalesLead, actor: User, { requireCheckIn }: { requireCheckIn: boolean }) {
+    const missing = siteVisitMissing(lead.siteVisit, lead.profile.packageType)
+    if (requireCheckIn) {
+      if (lead.stage !== 'SV Scheduled') throw new SalesError('Only a scheduled site visit can be marked done')
+      const visit = [...lead.visits].filter(item => item.kind === 'Site Visit').sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))[0]
+      if (visit?.status !== 'Completed') missing.unshift('Site visit check-in: Start site visit, Arrived at site, Site visit completed')
+    }
+    if (missing.length) throw new SalesError(requireCheckIn ? 'Complete these before marking the site visit done' : 'Fill the property details and package in the Site visit tab first', missing)
+    if (!requireCheckIn) this.completeVisitWithoutCheckIn(lead, ['Site Visit'], lead.landSourcing?.selectedOption?.location ?? `${lead.customer.location}, ${lead.customer.city}`)
+    this.forwardTo(state, lead, 'SV Done', actor)
+    this.log(lead, actor, 'Site visit done', `Package: ${lead.profile.packageType}. Soil test (verbal): ${lead.siteVisit.soilTest}; borewell: ${lead.siteVisit.borewell}${requireCheckIn ? '' : ' (recorded from a call, no location check-in)'}.`)
+  }
+
+  private interestedIn(state: SalesState, lead: SalesLead, architect: string, callAt: string | undefined, actor: User) {
+    if (!visitHappened(lead)) throw new SalesError('Mark interested after the meeting or site visit has happened')
+    if (!lead.profile.packageType) throw new SalesError('Choose the package first (Site visit tab), so the architect knows it')
+    if (!architect.trim()) throw new SalesError('Choose the architect')
+    this.future(callAt, 'architect call date and time')
+    lead.architecture = { ...lead.architecture, architect: architect.trim(), callAt: callAt! }
+    this.forwardTo(state, lead, 'Interested', actor)
+    this.addTask(state, lead, 'Architect Call', `Call with ${architect.trim()} and the customer to take requirements`, callAt!)
+    this.log(lead, actor, 'Interested', `Customer interested; architect call with ${architect.trim()} fixed. Package: ${lead.profile.packageType}.`)
+  }
+
+  private dealClosedIn(state: SalesState, lead: SalesLead, actor: User) {
+    if (!lead.architecture?.quotation) throw new SalesError('The deal closes on the architect’s quotation; it hasn’t been uploaded yet')
+    if (!hasReached(lead, 'Interested')) throw new SalesError('Close the deal after the customer is interested and has the quotation')
+    if (!lead.dealClosed) lead.dealClosed = { at: now().toISOString(), by: actor.name }
+    this.forwardTo(state, lead, 'Closed', actor)
+    if (!state.tasks.some(task => task.journeyId === lead.journeyId && task.type === 'Collect Payment' && task.status === 'Open')) {
+      this.addTask(state, lead, 'Collect Payment', 'Collect the token payment', new Date(now().getTime() + 2 * 86_400_000).toISOString())
+    }
+    this.log(lead, actor, 'Deal closed', `Customer accepted quotation ${lead.architecture.quotation.number}; token payment to collect.`)
+  }
+
+  private paymentIn(state: SalesState, lead: SalesLead, input: ClosingInput, actor: User) {
+    if (!lead.architecture?.quotation) throw new SalesError('The payment follows the architect’s quotation; it hasn’t been uploaded yet')
+    if (!(input.tokenAmount > 0)) throw new SalesError('Enter the token amount received')
+    if (!input.paymentReference.trim()) throw new SalesError('Add the payment reference (UTR or receipt number)')
+    this.future(input.handoverCallAt, 'handover call date and time')
+    if (!lead.dealClosed) lead.dealClosed = { at: now().toISOString(), by: actor.name }
+    lead.closing = { tokenAmount: input.tokenAmount, paymentReference: input.paymentReference.trim(), paidAt: now().toISOString(), handoverCallAt: input.handoverCallAt }
+    this.closeTasks(state, lead.journeyId)
+    lead.visits.forEach(visit => { if (visit.status === 'Scheduled') visit.status = 'Cancelled' })
+    this.advanceTo(state, lead, 'Payment Received', actor)
+    this.addTask(state, lead, 'Handover Call', `Handover call: customer, ${lead.architecture.architect} and Sales`, input.handoverCallAt)
+    this.log(lead, actor, 'Payment received', `Token ₹${input.tokenAmount.toLocaleString('en-IN')} received (${input.paymentReference.trim()}); handover call fixed.`)
   }
 
   async addFeedback(journeyId: string, text: string, actor: User) {
@@ -201,24 +357,19 @@ export class LocalSalesService {
 
   // --- Visits and location tracking ---------------------------------------------------------
 
+  /**
+   * From the Meeting and Site visit tabs, after the meeting: the next step is a site visit
+   * (moves to SV Scheduled) or a re-scheduled meeting (stays at Meeting Done).
+   */
   async scheduleVisit(journeyId: string, kind: Exclude<VisitKind, 'Sales Meeting'>, at: string, place: string, actor: User) {
     this.change(state => {
       const lead = this.lead(state, journeyId, actor)
-      this.future(at, kind === 'Site Visit' ? 'site visit date and time' : 'meeting date and time')
-      if (!place.trim()) throw new SalesError('Add where the visit will happen')
       if (lead.visits.some(visit => visit.status === 'Scheduled')) throw new SalesError('Finish or cancel the visit already scheduled first')
-      if (kind === 'Site Visit') {
-        if (!['Meeting Done', 'SV Done'].includes(lead.stage)) throw new SalesError('Schedule a site visit after the meeting is done')
-        if (lead.queue === 'New Lead for Land Sourcing' && lead.landSourcing?.status !== 'Land Identified') {
-          throw new SalesError('Land Sourcing has not identified land yet, so there is no site to visit')
-        }
-      } else if (!['Meeting Done', 'SV Done', 'Interested'].includes(lead.stage)) {
-        throw new SalesError('A follow-up meeting can be scheduled after the first meeting')
+      if (kind === 'Site Visit') this.scheduleSiteVisitIn(state, lead, at, place, actor)
+      else {
+        if (!hasReached(lead, 'Meeting Done')) throw new SalesError('A meeting can be re-scheduled after the first meeting')
+        this.scheduleMeetingIn(state, lead, at, place, actor)
       }
-      lead.visits.push({ id: makeId('VIS'), kind, fixedBy: 'Sales', scheduledAt: at, place: place.trim(), status: 'Scheduled', ownerId: lead.ownerId, confirmedAt: now().toISOString() })
-      if (kind === 'Site Visit') this.setStage(lead, 'SV Scheduled')
-      else if (lead.stage !== 'Interested') this.setStage(lead, 'Meeting Scheduled')
-      this.log(lead, actor, `${kind} scheduled`, `${kind} on ${new Date(at).toLocaleString('en-IN')} at ${place.trim()}.`)
     })
   }
 
@@ -263,7 +414,7 @@ export class LocalSalesService {
       if (!visit || visit.status !== 'Scheduled') throw new SalesError('This visit is not open')
       if (reason.trim().length < 5) throw new SalesError('Say why the visit is cancelled')
       visit.status = 'Cancelled'
-      if (lead.stage === 'SV Scheduled') this.setStage(lead, 'Meeting Done')
+      if (lead.stage === 'SV Scheduled') this.setStage(lead, visitHappened(lead) ? 'Meeting Done' : 'Meeting Scheduled')
       this.log(lead, actor, `${visit.kind} cancelled`, reason.trim())
     })
   }
@@ -276,6 +427,9 @@ export class LocalSalesService {
       lead.customer = { ...customer, pincode: customer.pincode.trim() }
       lead.profile = {
         ...profile,
+        // The package is chosen at the site visit stage; the meeting form doesn't change it.
+        packageType: lead.profile.packageType,
+        plotSize: profile.plotSize.replace(/\D/g, ''),
         groupKind: profile.customerType === 'Group of People' ? profile.groupKind : '',
         registrationStatus: profile.plotRegistered === 'No' ? profile.registrationStatus : '',
       }
@@ -284,24 +438,13 @@ export class LocalSalesService {
   }
 
   async completeMeeting(journeyId: string, actor: User) {
-    this.change(state => {
-      const lead = this.lead(state, journeyId, actor)
-      if (lead.stage !== 'Meeting Scheduled') throw new SalesError('Only a scheduled meeting can be marked done')
-      const meeting = [...lead.visits].filter(visit => MEETINGS.includes(visit.kind)).sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))[0]
-      const missing = meetingFormMissing(lead)
-      if (meeting?.status !== 'Completed') missing.unshift('Meeting check-in: Start meeting, Arrived at client location, Meeting completed')
-      if (missing.length) throw new SalesError('Complete these before marking the meeting done', missing)
-      this.advanceTo(state, lead, 'Meeting Done', actor)
-      const action = lead.profile.nextAction
-      if (action === 'Follow-up Call') this.addTask(state, lead, 'Follow-up Call', 'Follow-up call after the meeting', new Date(now().getTime() + 2 * 86_400_000).toISOString())
-      if (action === 'Quotation') this.addTask(state, lead, 'Quotation', 'Prepare the quotation with the architect', new Date(now().getTime() + 3 * 86_400_000).toISOString())
-      this.log(lead, actor, 'Meeting done', `Meeting completed. Next action: ${action}.`)
-    })
+    this.change(state => this.meetingDoneIn(state, this.lead(state, journeyId, actor), actor, { requireCheckIn: true }))
   }
 
   // --- Site visit ---------------------------------------------------------------------------
 
-  async saveSiteVisitReport(journeyId: string, report: SiteVisitReport, actor: User) {
+  /** Saves the property details and the package (chosen at the site visit stage). */
+  async saveSiteVisitReport(journeyId: string, report: SiteVisitReport, actor: User, packageType?: PackageType | '') {
     this.change(state => {
       const lead = this.lead(state, journeyId, actor)
       lead.siteVisit = {
@@ -309,21 +452,13 @@ export class LocalSalesService {
         roadFacingWidth: report.roadAccess === 'Yes' ? report.roadFacingWidth : '',
         roadWidth: report.roadAccess === 'Yes' ? report.roadWidth : '',
       }
-      this.log(lead, actor, 'Site visit details saved', 'Property details updated.')
+      if (packageType !== undefined) lead.profile = { ...lead.profile, packageType }
+      this.log(lead, actor, 'Site visit details saved', `Property details updated${packageType ? `; package ${packageType}` : ''}.`)
     })
   }
 
   async completeSiteVisit(journeyId: string, actor: User) {
-    this.change(state => {
-      const lead = this.lead(state, journeyId, actor)
-      if (lead.stage !== 'SV Scheduled') throw new SalesError('Only a scheduled site visit can be marked done')
-      const visit = [...lead.visits].filter(item => item.kind === 'Site Visit').sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt))[0]
-      const missing = siteVisitMissing(lead.siteVisit)
-      if (visit?.status !== 'Completed') missing.unshift('Site visit check-in: Start site visit, Arrived at site, Site visit completed')
-      if (missing.length) throw new SalesError('Complete these before marking the site visit done', missing)
-      this.advanceTo(state, lead, 'SV Done', actor)
-      this.log(lead, actor, 'Site visit done', `Soil test (verbal): ${lead.siteVisit.soilTest}; borewell: ${lead.siteVisit.borewell}.`)
-    })
+    this.change(state => this.siteVisitDoneIn(state, this.lead(state, journeyId, actor), actor, { requireCheckIn: true }))
   }
 
   // --- Architecture, quotation and closing --------------------------------------------------
@@ -332,19 +467,24 @@ export class LocalSalesService {
   async markInterested(journeyId: string, architect: string, callAt: string, actor: User) {
     this.change(state => {
       const lead = this.lead(state, journeyId, actor)
-      if (!['Meeting Done', 'SV Done'].includes(lead.stage)) throw new SalesError('Mark interested after the meeting or site visit')
-      if (!architect.trim()) throw new SalesError('Choose the architect')
-      this.future(callAt, 'architect call date and time')
-      lead.architecture = { architect: architect.trim(), callAt }
-      this.advanceTo(state, lead, 'Interested', actor)
-      this.addTask(state, lead, 'Architect Call', `Call with ${architect.trim()} and the customer to take requirements`, callAt)
-      this.log(lead, actor, 'Interested', `Customer interested; architect call with ${architect.trim()} fixed.`)
+      if (!['Meeting Done', 'SV Done'].includes(flowStage(lead))) throw new SalesError('Mark interested after the meeting or site visit')
+      this.interestedIn(state, lead, architect, callAt, actor)
+    })
+  }
+
+  /** The package, if it wasn't chosen at a site visit (e.g. straight from the meeting to Interested). */
+  async setPackage(journeyId: string, packageType: PackageType, actor: User) {
+    this.change(state => {
+      const lead = this.lead(state, journeyId, actor)
+      lead.profile = { ...lead.profile, packageType }
+      this.log(lead, actor, 'Package chosen', `${packageType} package.`)
     })
   }
 
   /**
-   * The architect uploads the quotation (the preview lets Sales upload it for them until the
-   * Architecture portal exists). The actual price may vary ±20% from it.
+   * The architect uploads the detailed quotation (the preview lets Sales upload it for them until
+   * the Architecture portal exists). The actual price may vary ±20% from it. Once shared, the
+   * customer sees it in the KENNIX Client Portal.
    */
   async uploadQuotation(journeyId: string, input: { number: string; amount: number; fileName: string }, actor: User) {
     this.change(state => {
@@ -375,20 +515,17 @@ export class LocalSalesService {
     })
   }
 
-  /** Closed: the customer pays the token amount; Sales fixes a handover call with the architect. */
-  async closeDeal(journeyId: string, input: ClosingInput, actor: User) {
+  /** Closed: the customer accepted the quotation. The token payment comes next. */
+  async closeDeal(journeyId: string, actor: User) {
+    this.change(state => this.dealClosedIn(state, this.lead(state, journeyId, actor), actor))
+  }
+
+  /** Payment Received: the customer pays the token amount; Sales fixes a handover call with the architect. */
+  async recordPayment(journeyId: string, input: ClosingInput, actor: User) {
     this.change(state => {
       const lead = this.lead(state, journeyId, actor)
-      if (lead.stage !== 'Under Negotiation') throw new SalesError('Close the deal from Under Negotiation')
-      if (!(input.tokenAmount > 0)) throw new SalesError('Enter the token amount received')
-      if (!input.paymentReference.trim()) throw new SalesError('Add the payment reference (UTR or receipt number)')
-      this.future(input.handoverCallAt, 'handover call date and time')
-      lead.closing = { tokenAmount: input.tokenAmount, paymentReference: input.paymentReference.trim(), paidAt: now().toISOString(), handoverCallAt: input.handoverCallAt }
-      this.closeTasks(state, lead.journeyId)
-      lead.visits.forEach(visit => { if (visit.status === 'Scheduled') visit.status = 'Cancelled' })
-      this.advanceTo(state, lead, 'Closed', actor)
-      this.addTask(state, lead, 'Handover Call', `Handover call: customer, ${lead.architecture?.architect ?? 'architect'} and Sales`, input.handoverCallAt)
-      this.log(lead, actor, 'Closed', `Token ₹${input.tokenAmount.toLocaleString('en-IN')} received (${input.paymentReference.trim()}); handover call fixed.`)
+      if (!hasReached(lead, 'Under Negotiation')) throw new SalesError('Record the payment once the quotation has been shared')
+      this.paymentIn(state, lead, input, actor)
     })
   }
 
