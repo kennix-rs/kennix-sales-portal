@@ -41,7 +41,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
   const link = ({ isActive }: { isActive: boolean }) => (isActive ? 'active' : '')
   const nav = <>
-    <div className="brand"><div className="brand-mark">K</div><div><strong>KENNIX</strong><span>Sales CRM</span></div></div>
+    <div className="brand"><div className="brand-mark"><img src="/kennix-mark.png" alt=""/></div><div><strong>KENNIX</strong><span>Sales CRM</span></div></div>
     <nav className="side-nav" aria-label="Primary navigation">
       {primaryNav.map(item => <NavLink key={item.to} to={item.to} onClick={() => setMobileOpen(false)} className={link}>
         <item.icon size={18}/><span>{item.label}</span>
