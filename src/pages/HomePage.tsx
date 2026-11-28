@@ -20,7 +20,7 @@ export function HomePage() {
   const newLeads = leads.filter(isNewLead)
   const interested = leads.filter(lead => lead.stage === 'Interested')
   const landSourcing = leads.filter(isLandSourcingLead)
-  const live = leads.filter(lead => !['Dead', 'Closed', 'Sales Rejected'].includes(lead.stage))
+  const live = leads.filter(lead => !['Dead', 'Payment Received', 'Sales Rejected'].includes(lead.stage))
   const sentBack = leads.filter(lead => lead.stage === 'Sales Rejected').length
   const max = Math.max(1, ...STAGES.map(stage => leads.filter(lead => lead.stage === stage).length))
   const ownerName = (id: string) => users.find(item => item.id === id)?.name ?? id

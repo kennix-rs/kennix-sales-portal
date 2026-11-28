@@ -10,14 +10,14 @@ import { Fact, PriorityBadge, QueueBadge, StageBadge, StageStrip } from '../comp
 import { Badge, Button, Card, Field, Modal } from '../components/ui'
 import { useAuth } from '../contexts/AuthContext'
 import { useData } from '../contexts/DataContext'
-import { isReadOnly, nextScheduledVisit, recentInProcessAttempts, RETURN_RULE, visibleOwnerIds, visitHappened } from '../lib/rules'
-import { canManage, formatDate } from '../lib/utils'
+import { hasReached, isReadOnly, nextScheduledVisit, packageLine, plotSizeLabel, recentInProcessAttempts, RETURN_RULE, visibleOwnerIds, visitHappened } from '../lib/rules'
+import { canManage, formatDate, formatINR } from '../lib/utils'
 import { salesService } from '../services/salesService'
 import type { SalesLead } from '../types'
 
 function defaultTab(lead: SalesLead) {
   if (['SV Scheduled', 'SV Done'].includes(lead.stage)) return 'site-visit'
-  if (['Interested', 'Under Negotiation', 'Closed'].includes(lead.stage)) return 'deal'
+  if (['Interested', 'Under Negotiation', 'Closed', 'Payment Received'].includes(lead.stage)) return 'deal'
   if (lead.stage === 'Dead' || lead.stage === 'Sales Rejected') return 'overview'
   return 'meeting'
 }
@@ -67,7 +67,7 @@ export function LeadDetailPage() {
       <div className="p-4"><StageStrip lead={lead}/>
         {lead.stage === 'In Process' && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900"><strong>In Process · {lead.inProcessReason}.</strong> Returns to {lead.resumeStage} when the customer is reached. Attempts in the last {RETURN_RULE.withinHours / 24} days: {recentInProcessAttempts(lead)} of {RETURN_RULE.attempts}; at {RETURN_RULE.attempts} the journey goes back to Telesales.</p>}
         {lead.stage === 'Sales Rejected' && lead.returnedToTelesales && <p className="mt-3 rounded-lg bg-red-50 p-3 text-xs text-red-800"><strong>Sent back to Telesales (Sales rejected)</strong> on {formatDate(lead.returnedToTelesales.at)} by {lead.returnedToTelesales.by}{lead.returnedToTelesales.attempts ? ` after ${lead.returnedToTelesales.attempts} attempts without reaching the customer` : ''}: “{lead.returnedToTelesales.reason.replace(/[.\s]+$/, '')}”. Read-only in Sales.</p>}
-        {readOnly && lead.stage !== 'Sales Rejected' && <p className="mt-3 flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><Lock size={14}/>{lead.stage === 'Closed' ? 'Closed and handed over to Architecture.' : `Dead: ${lead.deadReason}`} This journey is read-only.</p>}
+        {readOnly && lead.stage !== 'Sales Rejected' && <p className="mt-3 flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><Lock size={14}/>{lead.stage === 'Payment Received' ? 'Payment received and handed over to Architecture.' : `Dead: ${lead.deadReason}`} This journey is read-only.</p>}
       </div>
     </Card>
 
@@ -76,7 +76,7 @@ export function LeadDetailPage() {
         <Tabs.Trigger className="tab-trigger" value="overview">Overview</Tabs.Trigger>
         <Tabs.Trigger className="tab-trigger" value="meeting">Meeting</Tabs.Trigger>
         <Tabs.Trigger className="tab-trigger" value="site-visit">Site visit</Tabs.Trigger>
-        <Tabs.Trigger className="tab-trigger" value="deal">Architecture & closing</Tabs.Trigger>
+        <Tabs.Trigger className="tab-trigger" value="deal">Architecture & estimate</Tabs.Trigger>
         <Tabs.Trigger className="tab-trigger" value="feedback">Feedback & calls ({lead.feedback.length})</Tabs.Trigger>
         <Tabs.Trigger className="tab-trigger" value="activity">Activity</Tabs.Trigger>
       </Tabs.List>
@@ -143,6 +143,7 @@ function Overview({ lead }: { lead: SalesLead }) {
       </dl>
     </Card>
     <div className="space-y-5">
+      <SalesSummaryCard lead={lead}/>
       <Card className="p-5">
         <h2 className="text-sm font-bold text-slate-900">Customer</h2>
         <dl className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -166,4 +167,23 @@ function Overview({ lead }: { lead: SalesLead }) {
       </Card>
     </div>
   </div>
+}
+
+/** What Sales has recorded so far: the meeting, the package chosen at the site visit, and the deal. */
+function SalesSummaryCard({ lead }: { lead: SalesLead }) {
+  const p = lead.profile
+  const quote = lead.architecture?.quotation
+  return <Card className="p-5">
+    <h2 className="text-sm font-bold text-slate-900">Sales summary</h2>
+    {!hasReached(lead, 'Meeting Done') && !p.packageType
+      ? <p className="mt-2 text-xs text-slate-500">Filled in from the meeting and the site visit.</p>
+      : <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+        <div className="sm:col-span-2"><Fact label="Package" value={p.packageType ? packageLine(p) : 'Chosen at the site visit'}/></div>
+        <Fact label="Property type" value={p.propertyType}/><Fact label="Customer budget" value={p.budget}/>
+        <Fact label="Plot size" value={plotSizeLabel(p)}/><Fact label="Dimensions (ft)" value={p.dimensions}/>
+        <Fact label="Approx. built area" value={p.approxBuiltArea}/><Fact label="Payment plan" value={p.paymentPlan}/>
+        {quote && <Fact label="Quotation" value={`${quote.number} · ${formatINR(quote.amount)}`}/>}
+        {lead.closing && <Fact label="Token received" value={`${formatINR(lead.closing.tokenAmount)} · ${formatDate(lead.closing.paidAt, false)}`}/>}
+      </dl>}
+  </Card>
 }

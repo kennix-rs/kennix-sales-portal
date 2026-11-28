@@ -15,7 +15,10 @@ export type SalesStage =
   | 'SV Done'
   | 'Interested'
   | 'Under Negotiation'
+  /** Deal closed: the customer accepted the quotation (Sales CRM feedback, 2026-11-28). */
   | 'Closed'
+  /** Token payment received; handed over to the Architecture team. Read-only in Sales. */
+  | 'Payment Received'
   | 'Dead'
   /** Sent back to Telesales: not interested before the meeting, or 5 unanswered attempts in 3 days. */
   | 'Sales Rejected'
@@ -23,8 +26,18 @@ export type SalesStage =
 /** Sub-dispositions shown under "In Process" when the customer can't be reached or asks for later. */
 export type InProcessReason = 'RNR' | 'Plan Postponed' | 'Call Back Later' | 'Switch Off'
 
-/** What a Sales call ended with. The In Process reasons put the journey "In Process". */
-export type CallOutcome = InProcessReason | 'Meeting Confirmed' | 'Rescheduled' | 'Spoke to Customer' | 'Not Interested'
+/**
+ * Call-log outcomes that move the journey to a stage (Sales CRM feedback, 2026-11-28): the executive
+ * picks the stage the call ended in, so a customer who asks for a site visit straight away can be
+ * moved to SV Scheduled without a meeting first.
+ */
+export type StageOutcome = 'Meeting Scheduled' | 'Meeting Done' | 'SV Scheduled' | 'SV Done' | 'Interested' | 'Closed' | 'Payment Done'
+
+/**
+ * What a Sales call ended with. The In Process reasons put the journey "In Process".
+ * 'Meeting Confirmed' and 'Rescheduled' are older outcomes kept only for the call history.
+ */
+export type CallOutcome = InProcessReason | StageOutcome | 'Spoke to Customer' | 'Not Interested' | 'Meeting Confirmed' | 'Rescheduled'
 
 /** Intake tab the journey arrived in (Telesales `salesQueue`). */
 export type SalesQueue = 'New Leads' | 'New Lead for Land Sourcing'
@@ -36,6 +49,8 @@ export type LandStatus = 'Own Land' | 'Need to Source Land'
 /** Sales captures a finer property type than Telesales ("Individual House (1 Floor / Villa)"). */
 export type SalesPropertyType = 'Independent House' | 'Duplex Villa' | 'Standalone Apartment' | 'Commercial'
 export type RegistrationStatus = 'Registration to be done' | 'In process of sourcing'
+/** Unit for the plot size (Sales CRM feedback): square feet, square yards or cents. */
+export type PlotSizeUnit = 'Sqft' | 'Sqyds' | 'Cents'
 export type PaymentPlan = 'Self' | 'Loan' | '50:50'
 export type NextAction = 'Site Visit' | 'Follow-up Meeting' | 'Follow-up Call' | 'Quotation'
 export type DecisionMaker = 'Self' | 'Dependent'
@@ -107,11 +122,14 @@ export interface MeetingProfile {
   budget: string
   paymentPlan: PaymentPlan | ''
   nextAction: NextAction | ''
+  /** Number only (4–6 digits); the unit is in `plotSizeUnit`. */
   plotSize: string
+  plotSizeUnit: PlotSizeUnit | ''
+  /** Measured in ft, e.g. "40 ft × 60 ft". */
   dimensions: string
   approxBuiltArea: string
   decisionMaker: DecisionMaker | ''
-  /** Voice notes: asked after plot size and dimensions. */
+  /** Chosen at the site visit stage (Sales CRM feedback); shown in the Sales summary and to the architect. */
   packageType: PackageType | ''
 }
 
@@ -193,7 +211,7 @@ export interface FeedbackComment {
   outcome?: CallOutcome
 }
 
-export type TaskType = 'Reconfirm Meeting' | 'Call' | 'Follow-up Call' | 'Quotation' | 'Architect Call' | 'Handover Call'
+export type TaskType = 'Reconfirm Meeting' | 'Call' | 'Follow-up Call' | 'Quotation' | 'Architect Call' | 'Collect Payment' | 'Handover Call'
 export type TaskStatus = 'Open' | 'Done'
 
 export interface Task {
@@ -219,7 +237,7 @@ export interface ArchitectureStep {
   shared?: { at: string; via: 'WhatsApp'; by: string }
 }
 
-/** Closed: the customer pays the token amount, then Sales fixes a handover call with the architect. */
+/** Payment Received: the customer pays the token amount, then Sales fixes a handover call with the architect. */
 export interface Closing {
   tokenAmount: number
   paidAt: string
@@ -258,6 +276,9 @@ export interface SalesLead {
   calls: CallLog[]
   feedback: FeedbackComment[]
   architecture?: ArchitectureStep
+  /** Closed: when the customer accepted the quotation and who recorded it. */
+  dealClosed?: { at: string; by: string }
+  /** Payment Received: the token payment and the handover call. */
   closing?: Closing
   deadReason?: string
   activities: Activity[]
