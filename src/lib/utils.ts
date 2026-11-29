@@ -6,12 +6,14 @@ export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs))
 
 /**
  * The preview runs on a demo clock so the sample data always looks current: it starts at
- * Monday 16 Nov 2026, 10:00 IST and moves forward with real time while the page is open.
+ * Monday 16 Nov 2026, 10:00 IST and moves forward with real time while the page is open. On the
+ * backend (VITE_DATA_MODE=api) it is the real time, which the backend checks dates against.
  */
 export const REFERENCE_NOW = new Date('2026-11-16T10:00:00+05:30')
 const pageLoadedAt = Date.now()
+const REAL_TIME = import.meta.env.VITE_DATA_MODE === 'api'
 export function now() {
-  return new Date(REFERENCE_NOW.getTime() + (Date.now() - pageLoadedAt))
+  return REAL_TIME ? new Date() : new Date(REFERENCE_NOW.getTime() + (Date.now() - pageLoadedAt))
 }
 
 export function formatDate(value?: string, includeTime = true) {
