@@ -1,6 +1,9 @@
 # Kennix Sales CRM
 
-React/TypeScript preview of the KENNIX Sales portal: the stage after Telesales (and Land Sourcing for customers who need land). Built from the Sales CRM whiteboards, flow charts and the 13 voice notes of 2026-11-11. It runs on its own sample data in `localStorage`; a `LocalSalesService` sits in front of it so the backend can replace it later, as in the Telesales portal.
+React/TypeScript preview of the KENNIX Sales portal: the stage after Telesales (and Land Sourcing for customers who need land). Built from the Sales CRM whiteboards, flow charts and the 13 voice notes of 2026-11-11. It runs in one of two modes, picked at build time:
+
+- **API mode** (`VITE_DATA_MODE=api`, with `VITE_API_URL` pointing at the backend's `/api/v1`): `ApiSalesService` uses the KENNIX backend (`kennix-rs/kennix-backend`, `/sales/`), which enforces the same rules with the same messages and answers in this portal's own shapes. Sign-in uses real accounts (JWT); check-ins send the location and the backend works out the travel claim; the clock is the real time.
+- **Preview** (the default): `LocalSalesService` keeps its own sample data in `localStorage`, on a demo clock that starts Mon 16 Nov 2026, 10:00 IST.
 
 ## Preview logins
 
@@ -33,6 +36,9 @@ Executives see their own journeys, Team Leads their team's, Managers everything.
 The first 13 journeys are exactly the ones the Telesales demo sends to Sales: same IDs, customers, meeting times and Land Sourcing status (257, 260 and 266 have land identified). Twelve earlier own-land journeys fill the later stages. Anita Rawat was sent back to Telesales before her meeting; Sameer Khan has 4 unanswered attempts, so the next one sends him back. The preview clock starts at Monday 16 Nov 2026, 10:00 IST. Saved data uses `kennix.sales.state.v3`. Locations are simulated (from the nearest KENNIX office to the customer's city); set `VITE_USE_DEVICE_GPS=true` to use the device GPS.
 
 ## Run and check
+
+API mode against a local backend: `VITE_DATA_MODE=api npm run dev -- --port 5176` (the backend's development CORS allows port 5176).
+
 
 ```bash
 npm install

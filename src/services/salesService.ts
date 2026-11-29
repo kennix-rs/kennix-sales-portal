@@ -10,6 +10,8 @@ import {
   siteVisitMissing, visibleOwnerIds, visitHappened,
 } from '../lib/rules'
 import { makeId, now } from '../lib/utils'
+import { ApiSalesService } from './apiSalesService'
+import { SalesError } from './errors'
 import type {
   CallOutcome, CustomerDetails, MeetingProfile, PackageType, SalesLead, SalesStage, SalesState, SiteVisitReport, StageOutcome, Task,
   TaskType, User, Visit, VisitKind,
@@ -18,13 +20,7 @@ import type {
 /** v3: Sales CRM feedback (call-log stages, Payment Received, plot size unit, package at the site visit). */
 export const STORAGE_KEY = 'kennix.sales.state.v3'
 
-export class SalesError extends Error {
-  missing?: string[]
-  constructor(message: string, missing?: string[]) {
-    super(message)
-    this.missing = missing
-  }
-}
+export { SalesError }
 
 const MEETINGS: VisitKind[] = ['Sales Meeting', 'Follow-up Meeting']
 
@@ -608,7 +604,12 @@ export class LocalSalesService {
   }
 }
 
-export const salesService = new LocalSalesService()
+/** `VITE_DATA_MODE=api` uses the KENNIX backend; anything else keeps the browser preview. */
+export const DATA_MODE: 'local' | 'api' = import.meta.env.VITE_DATA_MODE === 'api' ? 'api' : 'local'
+
+export type SalesService = Pick<LocalSalesService, Exclude<keyof LocalSalesService, never>>
+
+export const salesService: SalesService = DATA_MODE === 'api' ? new ApiSalesService() : new LocalSalesService()
 
 export function isMeetingVisit(visit: Visit) {
   return MEETINGS.includes(visit.kind)
