@@ -478,8 +478,9 @@ export class LocalSalesService {
   }
 
   /**
-   * The architect uploads the detailed quotation (the preview lets Sales upload it for them until
-   * the Architecture portal exists). The actual price may vary ±20% from it. Once shared, the
+   * The architect uploads the detailed quotation in the Architecture portal; Sales can upload it on
+   * their behalf (on the backend, only after the client requirement is submitted). The actual
+   * price may vary ±20% from it. Once shared, the
    * customer sees it in the KENNIX Client Portal.
    */
   async uploadQuotation(journeyId: string, input: { number: string; amount: number; fileName: string }, actor: User) {

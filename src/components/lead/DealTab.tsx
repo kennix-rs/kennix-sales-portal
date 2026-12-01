@@ -83,7 +83,7 @@ export function DealTab({ lead, readOnly }: { lead: SalesLead; readOnly: boolean
       {quote && <p className="mt-4 rounded-lg bg-teal-50 p-3 text-[11px] leading-5 text-teal-900">{arch?.shared ? 'The customer can see this quotation and download the attachment in their KENNIX Client Portal.' : 'Once shared, the customer also sees this quotation and its attachment in their KENNIX Client Portal.'}</p>}
       {quote && !arch?.shared && lead.stage === 'Interested' && !readOnly && <Button className="mt-4" onClick={share}><MessageCircle size={15}/> Share on WhatsApp</Button>}
       {!quote && lead.stage === 'Interested' && !readOnly && <div className="mt-4 space-y-3">
-        <p className="text-xs leading-5 text-slate-600">The architect prepares the detailed quotation after the requirement call and uploads it here as an attachment. Until the Architecture portal exists, upload it on their behalf.</p>
+        <p className="text-xs leading-5 text-slate-600">The architect uploads the detailed quotation in the Architecture portal once the client requirement is submitted, and it appears here. If the architect sent it to you instead, upload it on their behalf.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Quotation number" required><input value={quoteNumber} onChange={event => setQuoteNumber(event.target.value)}/></Field>
           <Field label="Amount (₹)" required><input inputMode="numeric" value={quoteAmount} onChange={event => setQuoteAmount(event.target.value)} placeholder="e.g. 21500000"/></Field>
