@@ -1,4 +1,6 @@
 import { CalendarPlus, CheckCircle2, Pencil, Save, X } from 'lucide-react'
+import { stateOfCity } from '../../lib/indiaPlaces'
+import { StateCityFields } from '../StateCityFields'
 import { useState } from 'react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useData } from '../../contexts/DataContext'
@@ -87,8 +89,7 @@ export function MeetingTab({ lead, readOnly }: { lead: SalesLead; readOnly: bool
             <Field label="Alternate number"><input value={customer.alternateMobile} onChange={event => setC('alternateMobile', event.target.value)} inputMode="tel"/></Field>
             <Field label="Email"><input value={customer.email} onChange={event => setC('email', event.target.value)} type="email"/></Field>
             <Field label="Location" required><input value={customer.location} onChange={event => setC('location', event.target.value)}/></Field>
-            <Field label="City" required><input value={customer.city} onChange={event => setC('city', event.target.value)}/></Field>
-            <Field label="State" required><input value={customer.state} onChange={event => setC('state', event.target.value)}/></Field>
+            <StateCityFields required state={customer.state || stateOfCity(customer.city)} city={customer.city} onChange={place => setCustomer(current => ({ ...current, ...place }))}/>
             <Field label="Pincode" required><input value={customer.pincode} onChange={event => setC('pincode', event.target.value)} inputMode="numeric" maxLength={6}/></Field>
           </div>
         </div>
