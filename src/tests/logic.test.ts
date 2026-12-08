@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createInitialState, previewUsers, TELESALES_SENT_JOURNEYS } from '../data/fixtures'
 import { alertsFor, allowanceFor, indicativeCost, indicativeCostLabel, isNewLead, meetingFormMissing, plotSizeLabel, recentInProcessAttempts, siteVisitMissing, STAGES, visibleLeads } from '../lib/rules'
+import { canDecideDiscount, priceOf } from '../lib/pricing'
 import { formatINR } from '../lib/utils'
 import { LocalSalesService, SalesError } from '../services/salesService'
 import type { MeetingProfile, SalesLead, SiteVisitReport } from '../types'
@@ -324,5 +325,43 @@ describe('Call log moves the journey to the stage picked (Sales CRM feedback)', 
     const current = await lead('KX-2026-000205')
     expect(current).toMatchObject({ stage: 'Payment Received', closing: { tokenAmount: 2_00_000, paymentReference: 'UTR777' } })
     await expect(service.logCall('KX-2026-000205', { outcome: 'Spoke to Customer', notes: 'Checking in' }, ishaan)).rejects.toThrow('read-only')
+  })
+})
+
+describe('project price and discounts (CRM corrections 2, item 16)', () => {
+  const lead = async (id: string) => (await service.getState()).leads.find(item => item.journeyId === id)!
+
+  it('adds the 9.2% KENNIX commission to package rate × built-up sq ft', async () => {
+    // Ritu Bansal (205): Standard (₹2,000/sq ft), "2,000–2,500 sq ft".
+    expect(priceOf(await lead('KX-2026-000205'))).toEqual({
+      package: 'Standard', rate: 2000, area: 2000, base: 4_000_000, packageDiscount: 0, packageCost: 4_000_000,
+      commission: 368_000, commissionDiscount: 0, commissionNet: 368_000, total: 4_368_000,
+    })
+    expect(priceOf(await lead('KX-2026-000257'))).toBeNull()
+  })
+
+  it('applies a discount only once the requester’s Team Lead or Manager approves it', async () => {
+    await expect(service.requestDiscount('KX-2026-000205', { kind: 'commission', type: 'amount', value: 100, reason: 'Repeat customer' }, ishaan)).rejects.toThrow('The commission discount is a percentage')
+    await service.requestDiscount('KX-2026-000205', { kind: 'package', type: 'percent', value: 5, reason: 'Two villas together' }, ishaan)
+    let ritu = await lead('KX-2026-000205')
+    const [discount] = ritu.pricing!.discounts
+    expect(priceOf(ritu)!.total).toBe(4_368_000)
+    await expect(service.requestDiscount('KX-2026-000205', { kind: 'package', type: 'percent', value: 3, reason: 'Two villas together' }, ishaan)).rejects.toThrow('already waiting')
+    expect(canDecideDiscount(ishaan, discount, previewUsers)).toBe(false)
+    expect(canDecideDiscount(manish, discount, previewUsers)).toBe(true)
+    expect(canDecideDiscount(rakesh, discount, previewUsers)).toBe(true)
+    await expect(service.decideDiscount('KX-2026-000205', discount.id, true, '', ishaan)).rejects.toThrow('your own discount')
+    await expect(service.decideDiscount('KX-2026-000205', discount.id, false, '', manish)).rejects.toThrow('Say why')
+    await service.decideDiscount('KX-2026-000205', discount.id, true, 'OK', manish)
+    await service.requestDiscount('KX-2026-000205', { kind: 'commission', type: 'percent', value: 10, reason: 'Referral from Gurleen' }, ishaan)
+    ritu = await lead('KX-2026-000205')
+    await service.decideDiscount('KX-2026-000205', ritu.pricing!.discounts[1].id, true, '', rakesh)
+    expect(priceOf(await lead('KX-2026-000205'))).toMatchObject({ packageDiscount: 200_000, packageCost: 3_800_000, commission: 349_600, commissionDiscount: 34_960, total: 4_114_640 })
+  })
+
+  it('sends a Manager’s own discount to the Super Admin', async () => {
+    await service.requestDiscount('KX-2026-000209', { kind: 'package', type: 'amount', value: 150000, reason: 'Festive offer' }, rakesh)
+    const [discount] = (await lead('KX-2026-000209')).pricing!.discounts
+    expect(previewUsers.some(user => canDecideDiscount(user, discount, previewUsers))).toBe(false)
   })
 })

@@ -253,6 +253,28 @@ export interface Activity {
   createdAt: string
 }
 
+/**
+ * A discount on the project price (CRM corrections 2, item 16): on the package (a percentage or an
+ * amount) or on KENNIX's 9.2% commission (a percentage). It applies once the requester's Team Lead or
+ * Manager, or the Super Admin, approves it. The architect can ask too (team "Architecture"); their
+ * own Team Lead or the Head decides those.
+ */
+export interface Discount {
+  id: string
+  kind: 'package' | 'commission'
+  type: 'percent' | 'amount'
+  value: number
+  reason: string
+  team: 'Sales' | 'Architecture'
+  requestedById: string
+  requestedBy: string
+  requestedAt: string
+  status: 'Pending' | 'Approved' | 'Rejected'
+  decidedBy?: string
+  decidedAt?: string
+  note?: string
+}
+
 export interface SalesLead {
   journeyId: string
   /** Sales handoff reference, KX-SH-<year>-<number>. */
@@ -272,6 +294,8 @@ export interface SalesLead {
   landSourcing?: LandSourcingStatus
   profile: MeetingProfile
   siteVisit: SiteVisitReport
+  /** Discount requests and decisions; the price itself is worked out from the package and area. */
+  pricing?: { discounts: Discount[] }
   visits: Visit[]
   calls: CallLog[]
   feedback: FeedbackComment[]

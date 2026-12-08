@@ -7,7 +7,7 @@
  */
 import { previewUsers } from '../data/fixtures'
 import { captureStamp } from '../lib/geo'
-import type { CustomerDetails, MeetingProfile, PackageType, SalesLead, SalesState, SiteVisitReport, User, VisitKind } from '../types'
+import type { CustomerDetails, Discount, MeetingProfile, PackageType, SalesLead, SalesState, SiteVisitReport, User, VisitKind } from '../types'
 import { SalesError } from './errors'
 import type { CallInput, ClosingInput } from './salesService'
 
@@ -213,6 +213,16 @@ export class ApiSalesService {
   async reassign(journeyId: string, ownerId: string, reason: string, actor: User) {
     void actor
     await request('POST', lead(journeyId, 'reassign/'), { ownerId, reason })
+  }
+
+  async requestDiscount(journeyId: string, input: { kind: Discount['kind']; type: Discount['type']; value: number; reason: string }, actor: User) {
+    void actor
+    await request('POST', lead(journeyId, 'discounts/'), input)
+  }
+
+  async decideDiscount(journeyId: string, discountId: string, approve: boolean, note: string, actor: User) {
+    void actor
+    await request('POST', lead(journeyId, `discounts/${discountId}/decide/`), { approve, note })
   }
 
   async decideClaim(claimId: string, approve: boolean, note: string, actor: User) {
