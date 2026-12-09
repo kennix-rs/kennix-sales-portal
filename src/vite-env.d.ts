@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  /** `true` shows the preview sign-ins on a build on the live API; `false` hides them in dev too. */
+  readonly VITE_PREVIEW_LOGINS?: string
   /** `true` stamps meeting and site-visit check-ins with the device GPS instead of simulated points. */
   readonly VITE_USE_DEVICE_GPS?: string
   /** `api` uses the KENNIX backend; anything else keeps the browser preview. */
