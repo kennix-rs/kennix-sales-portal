@@ -9,11 +9,12 @@ import {
   ALERT_STAGES, allowanceFor, flowStage, hasReached, isAhead, isInProcessOutcome, isReadOnly, isStageOutcome, meetingFormMissing, recentInProcessAttempts, RETURN_RULE,
   siteVisitMissing, visibleOwnerIds, visitHappened,
 } from '../lib/rules'
+import { canDecideDiscount, describeDiscount, discountError } from '../lib/pricing'
 import { makeId, now } from '../lib/utils'
 import { ApiSalesService } from './apiSalesService'
 import { SalesError } from './errors'
 import type {
-  CallOutcome, CustomerDetails, MeetingProfile, PackageType, SalesLead, SalesStage, SalesState, SiteVisitReport, StageOutcome, Task,
+  CallOutcome, CustomerDetails, Discount, MeetingProfile, PackageType, SalesLead, SalesStage, SalesState, SiteVisitReport, StageOutcome, Task,
   TaskType, User, Visit, VisitKind,
 } from '../types'
 
@@ -474,6 +475,36 @@ export class LocalSalesService {
       const lead = this.lead(state, journeyId, actor)
       lead.profile = { ...lead.profile, packageType }
       this.log(lead, actor, 'Package chosen', `${packageType} package.`)
+    })
+  }
+
+  /** Ask for a package or commission discount (CRM corrections 2, item 16). */
+  async requestDiscount(journeyId: string, input: { kind: Discount['kind']; type: Discount['type']; value: number; reason: string }, actor: User) {
+    this.change(state => {
+      const lead = this.lead(state, journeyId, actor)
+      const error = discountError(lead, input)
+      if (error) throw new SalesError(error)
+      const discount: Discount = {
+        id: makeId('DSC'), kind: input.kind, type: input.type, value: input.value, reason: input.reason.trim(), team: 'Sales',
+        requestedById: actor.id, requestedBy: actor.name, requestedAt: now().toISOString(), status: 'Pending',
+      }
+      lead.pricing = { discounts: [...(lead.pricing?.discounts ?? []), discount] }
+      this.log(lead, actor, 'Discount requested', `${discount.kind === 'package' ? 'Package' : 'Commission'} discount: ${describeDiscount(discount)}. ${discount.reason}`)
+    })
+  }
+
+  /** The requester's Team Lead or Manager approves or rejects it. */
+  async decideDiscount(journeyId: string, discountId: string, approve: boolean, note: string, actor: User) {
+    this.change(state => {
+      const lead = this.lead(state, journeyId, actor, { editable: false })
+      const discount = lead.pricing?.discounts.find(item => item.id === discountId)
+      if (!discount) throw new SalesError('Discount request not found')
+      if (discount.status !== 'Pending') throw new SalesError('This discount has already been decided')
+      if (discount.requestedById === actor.id) throw new SalesError('You can’t approve your own discount')
+      if (!canDecideDiscount(actor, discount, previewUsers)) throw new SalesError('Only the requester’s Team Lead or Manager, or the Super Admin, can decide')
+      if (!approve && note.trim().length < 5) throw new SalesError('Say why the discount is rejected')
+      Object.assign(discount, { status: approve ? 'Approved' : 'Rejected', decidedBy: actor.name, decidedAt: now().toISOString(), note: note.trim() })
+      this.log(lead, actor, approve ? 'Discount approved' : 'Discount rejected', `${discount.kind === 'package' ? 'Package' : 'Commission'} discount: ${describeDiscount(discount)}${note.trim() ? `. ${note.trim()}` : ''}`)
     })
   }
 

@@ -6,6 +6,7 @@ import { flowStage, hasReached, PACKAGES, packageLine, plotSizeLabel } from '../
 import { formatDate, formatINR, fromLocalInput } from '../../lib/utils'
 import { salesService } from '../../services/salesService'
 import type { PackageType, SalesLead } from '../../types'
+import { PricingCard } from './PricingCard'
 import { ChoiceGroup, Fact } from '../sales'
 import { Badge, Button, Card, Field } from '../ui'
 
@@ -49,6 +50,7 @@ export function DealTab({ lead, readOnly }: { lead: SalesLead; readOnly: boolean
   }
 
   return <div className="grid gap-5 lg:grid-cols-2">
+    <div className="lg:col-span-2"><PricingCard lead={lead} readOnly={readOnly}/></div>
     <Card className="p-5">
       <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900"><Sparkles size={16} className="text-teal-600"/> Architecture and estimate</h2>
       <SalesSummary lead={lead}/>

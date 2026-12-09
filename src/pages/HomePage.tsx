@@ -1,10 +1,11 @@
-import { AlarmClock, CalendarDays, ChevronRight, Inbox, MapPin, Sparkles, Trees } from 'lucide-react'
+import { AlarmClock, BadgePercent, CalendarDays, ChevronRight, Inbox, MapPin, Sparkles, Trees } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { QueueBadge, StageBadge, TaskTypeBadge } from '../components/sales'
 import { Card, EmptyState, PageHeader, StatCard } from '../components/ui'
 import { useAuth } from '../contexts/AuthContext'
 import { useData } from '../contexts/DataContext'
 import { isLandSourcingLead, isNewLead, isOverdueTask, isOverdueVisit, isTodayVisit, STAGES } from '../lib/rules'
+import { canDecideDiscount, describeDiscount } from '../lib/pricing'
 import { formatDate, formatTime, now } from '../lib/utils'
 
 export function HomePage() {
@@ -24,6 +25,8 @@ export function HomePage() {
   const sentBack = leads.filter(lead => lead.stage === 'Sales Rejected').length
   const max = Math.max(1, ...STAGES.map(stage => leads.filter(lead => lead.stage === stage).length))
   const ownerName = (id: string) => users.find(item => item.id === id)?.name ?? id
+  // Discounts this Team Lead or Manager decides (CRM corrections 2, item 16).
+  const toApprove = leads.flatMap(lead => (lead.pricing?.discounts ?? []).filter(item => canDecideDiscount(user, item, users)).map(discount => ({ lead, discount })))
   const greeting = now().getHours() < 12 ? 'Good morning' : now().getHours() < 17 ? 'Good afternoon' : 'Good evening'
 
   return <>
@@ -38,6 +41,14 @@ export function HomePage() {
       <Link className="stat-link" to="/leads?view=interested"><StatCard label="Interested" value={interested.length} detail="With the architect" icon={<Sparkles size={20}/>} tone="gold"/></Link>
       <Link className="stat-link" to="/leads?view=land-sourcing"><StatCard label="Land sourcing leads" value={landSourcing.length} detail={`${landSourcing.filter(lead => lead.landSourcing?.status === 'Land Identified').length} with land identified`} icon={<Trees size={20}/>} tone="teal"/></Link>
     </div>
+
+    {toApprove.length > 0 && <Card className="mt-5 overflow-hidden border-amber-300">
+      <div className="section-title bg-amber-50"><div><h2 className="flex items-center gap-2"><BadgePercent size={16} className="text-amber-700"/> Discounts to approve</h2><p>The price shows without them until you decide</p></div></div>
+      {toApprove.map(({ lead, discount }) => <Link key={discount.id} to={`/leads/${lead.journeyId}`} className="metric-row hover:bg-slate-50">
+        <div><strong className="block text-sm text-slate-900">{lead.customer.name} · {describeDiscount(discount)}</strong><span className="mt-0.5 block text-xs text-slate-500">{discount.requestedBy}, {formatDate(discount.requestedAt)}: {discount.reason}</span></div>
+        <ChevronRight size={16} className="shrink-0 text-slate-400"/>
+      </Link>)}
+    </Card>}
 
     <div className="mt-5 grid gap-5 xl:grid-cols-[1.25fr_.75fr]">
       <Card>

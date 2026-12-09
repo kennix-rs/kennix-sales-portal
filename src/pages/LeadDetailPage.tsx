@@ -5,6 +5,7 @@ import { Link, Navigate, useParams } from 'react-router-dom'
 import { DealTab } from '../components/lead/DealTab'
 import { LogCallDialog } from '../components/lead/LogCallDialog'
 import { MeetingTab } from '../components/lead/MeetingTab'
+import { PricingCard } from '../components/lead/PricingCard'
 import { SiteVisitTab } from '../components/lead/SiteVisitTab'
 import { Fact, PriorityBadge, QueueBadge, StageBadge, StageStrip } from '../components/sales'
 import { Badge, Button, Card, Field, Modal } from '../components/ui'
@@ -144,6 +145,7 @@ function Overview({ lead }: { lead: SalesLead }) {
     </Card>
     <div className="space-y-5">
       <SalesSummaryCard lead={lead}/>
+      <PricingCard lead={lead} readOnly={isReadOnly(lead)}/>
       <Card className="p-5">
         <h2 className="text-sm font-bold text-slate-900">Customer</h2>
         <dl className="mt-4 grid gap-4 sm:grid-cols-2">
