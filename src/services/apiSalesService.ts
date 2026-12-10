@@ -5,7 +5,6 @@
  * screens don't change. Check-ins capture the location here and send it; the backend works out
  * the travel claim.
  */
-import { previewUsers } from '../data/fixtures'
 import { captureStamp } from '../lib/geo'
 import type { CustomerDetails, Discount, MeetingProfile, PackageType, SalesLead, SalesState, SiteVisitReport, User, VisitKind } from '../types'
 import { SalesError } from './errors'
@@ -83,7 +82,7 @@ export class ApiSalesService {
 
   async listUsers(): Promise<User[]> {
     // The sign-in page lists the demo accounts before anyone is signed in.
-    if (!readTokens()) return structuredClone(previewUsers)
+    if (!readTokens()) return []
     return request<User[]>('GET', '/sales/members/')
   }
 

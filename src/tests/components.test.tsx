@@ -16,10 +16,12 @@ function renderAt(path: string, userId?: string) {
 beforeEach(() => localStorage.clear())
 
 describe('Sales portal', () => {
-  it('shows the sign-in page with the Sales preview accounts', () => {
+  it('shows an empty sign-in form with no preview accounts', () => {
     renderAt('/login')
     expect(screen.getByText('Sign in to your Kennix sales workspace.')).toBeInTheDocument()
-    for (const user of previewUsers) expect(screen.getByText(user.name)).toBeInTheDocument()
+    for (const user of previewUsers) expect(screen.queryByText(user.name)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Preview accounts|Preview@123/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/Work email/)).toHaveValue('')
   })
 
   it('shows the whiteboard tiles on the home page for an executive', async () => {
