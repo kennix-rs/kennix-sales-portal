@@ -1,6 +1,6 @@
 import { CalendarPlus, CheckCircle2, Pencil, Save, X } from 'lucide-react'
 import { stateOfCity } from '../../lib/indiaPlaces'
-import { StateCityFields } from '../StateCityFields'
+import { PincodePlaceFields } from '../PincodePlaceFields'
 import { useState } from 'react'
 import { useAuth } from '../../contexts/AuthContext'
 import { useData } from '../../contexts/DataContext'
@@ -14,6 +14,9 @@ import type {
 import { ChoiceGroup, Fact, Missing, Question } from '../sales'
 import { Button, Card, Field } from '../ui'
 import { VisitTracker } from './VisitTracker'
+
+const lookupPincode = (pincode: string) => salesService.lookupPincode(pincode)
+const searchPlaces = (query: string) => salesService.searchPlaces(query)
 
 const YES_NO = ['Yes', 'No'] as const
 
@@ -88,9 +91,15 @@ export function MeetingTab({ lead, readOnly }: { lead: SalesLead; readOnly: bool
             <Field label="Mobile number" required><input value={customer.mobile} onChange={event => setC('mobile', event.target.value)} inputMode="tel"/></Field>
             <Field label="Alternate number"><input value={customer.alternateMobile} onChange={event => setC('alternateMobile', event.target.value)} inputMode="tel"/></Field>
             <Field label="Email"><input value={customer.email} onChange={event => setC('email', event.target.value)} type="email"/></Field>
-            <Field label="Location" required><input value={customer.location} onChange={event => setC('location', event.target.value)}/></Field>
-            <StateCityFields required state={customer.state || stateOfCity(customer.city)} city={customer.city} onChange={place => setCustomer(current => ({ ...current, ...place }))}/>
-            <Field label="Pincode" required><input value={customer.pincode} onChange={event => setC('pincode', event.target.value)} inputMode="numeric" maxLength={6}/></Field>
+            <PincodePlaceFields
+              value={{ area: customer.location, pincode: customer.pincode, state: customer.state || stateOfCity(customer.city), city: customer.city }}
+              onChange={({ area, ...place }) => setCustomer(current => ({ ...current, ...place, ...(area === undefined ? {} : { location: area }) }))}
+              lookupPincode={lookupPincode}
+              searchPlaces={searchPlaces}
+              areaLabel="Location"
+              areaPlaceholder="Area or locality, e.g. Madhapur"
+              areaRequired
+            />
           </div>
         </div>
         <div className="space-y-4">
