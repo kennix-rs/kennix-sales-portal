@@ -5,6 +5,7 @@
  */
 import { createInitialState, PASSWORD, previewUsers } from '../data/fixtures'
 import { captureStamp } from '../lib/geo'
+import { lookupPincodeDirect, searchPlacesDirect, type Place } from '../lib/pincodes'
 import {
   ALERT_STAGES, allowanceFor, flowStage, hasReached, isAhead, isInProcessOutcome, isReadOnly, isStageOutcome, meetingFormMissing, recentInProcessAttempts, RETURN_RULE,
   siteVisitMissing, visibleOwnerIds, visitHappened,
@@ -141,6 +142,11 @@ export class LocalSalesService {
   async logout() {}
 
   reset() { localStorage.removeItem(STORAGE_KEY) }
+
+  /** The localities, district and state of a pincode (India Post). */
+  lookupPincode(pincode: string): Promise<Place[]> { return lookupPincodeDirect(pincode) }
+  /** Places matching a location name, with their pincodes. */
+  searchPlaces(query: string): Promise<Place[]> { return searchPlacesDirect(query) }
 
   // --- Calls and the feedback thread --------------------------------------------------------
 

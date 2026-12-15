@@ -6,6 +6,7 @@
  * the travel claim.
  */
 import { captureStamp } from '../lib/geo'
+import type { Place } from '../lib/pincodes'
 import type { CustomerDetails, Discount, MeetingProfile, PackageType, SalesLead, SalesState, SiteVisitReport, User, VisitKind } from '../types'
 import { SalesError } from './errors'
 import type { CallInput, ClosingInput } from './salesService'
@@ -111,6 +112,10 @@ export class ApiSalesService {
 
   /** The demo data lives on the backend; nothing to reset in the browser. */
   reset() {}
+
+  // Pincode look-ups through the backend, which asks India Post and caches the answer.
+  lookupPincode(pincode: string) { return /^\d{6}$/.test(pincode) ? request<Place[]>('GET', `/masterdata/pincodes/${pincode}/`) : Promise.resolve([]) }
+  searchPlaces(query: string) { return query.trim().length < 3 ? Promise.resolve([]) : request<Place[]>('GET', `/masterdata/places/?q=${encodeURIComponent(query.trim())}`) }
 
   async logCall(journeyId: string, input: CallInput, actor: User) {
     void actor
